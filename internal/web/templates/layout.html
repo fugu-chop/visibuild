@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Flashcards</title>
+  <!-- Default htmx ignores 4xx/5xx responses; swap them so errors are visible.
+       The server retargets error bodies into #error. -->
+  <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"[45]..","swap":true,"error":true}]}'>
   <script src="/static/htmx.min.js"></script>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
@@ -17,7 +20,17 @@
   </style>
 </head>
 <body>
+  <div id="error" role="alert"></div>
   {{if .ShowNav}}<nav><a href="/upload">Upload questions</a></nav>{{end}}
   <main>{{template "content" .Content}}</main>
+  <script>
+    // Clear the previous error when a new request starts, and report requests that
+    // never got a response (e.g. the server is down), which htmx otherwise ignores.
+    const errorBox = document.getElementById("error");
+    document.body.addEventListener("htmx:beforeRequest", () => { errorBox.replaceChildren(); });
+    document.body.addEventListener("htmx:sendError", () => {
+      errorBox.innerHTML = '<p class="flash bad">Could not reach the server. Check it is running, then try again.</p>';
+    });
+  </script>
 </body>
 </html>{{end}}

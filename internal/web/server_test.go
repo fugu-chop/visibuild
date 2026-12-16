@@ -294,6 +294,75 @@ func TestAnswer_UnexpectedErrorIs500(t *testing.T) {
 	}
 }
 
+// htmx discards 4xx/5xx by default, so a failed click looked like nothing happened.
+// Errors to htmx requests are retargeted into the layout's #error region instead.
+func TestErrors_HtmxShowsMessageInErrorRegion(t *testing.T) {
+	tests := []struct {
+		name     string
+		g        *fakeGames
+		u        fakeUploader
+		req      func(t *testing.T) *http.Request
+		wantCode int
+		wantMsg  string
+	}{
+		{"answer 500", &fakeGames{err: errors.New("disk full")}, fakeUploader{},
+			func(*testing.T) *http.Request {
+				return form("/games/abc/answers", url.Values{"seq": {"7"}, "answer_id": {"12"}}, true)
+			},
+			http.StatusInternalServerError, "Something went wrong"},
+		{"answer 400", &fakeGames{}, fakeUploader{},
+			func(*testing.T) *http.Request {
+				return form("/games/abc/answers", url.Values{"seq": {"x"}, "answer_id": {"12"}}, true)
+			},
+			http.StatusBadRequest, "must be numbers"},
+		{"invalid answer 400", &fakeGames{err: game.ErrInvalidAnswer}, fakeUploader{},
+			func(*testing.T) *http.Request {
+				return form("/games/abc/answers", url.Values{"seq": {"7"}, "answer_id": {"99"}}, true)
+			},
+			http.StatusBadRequest, "not part of this question"},
+		{"next 500", &fakeGames{err: errors.New("disk full")}, fakeUploader{},
+			func(*testing.T) *http.Request { return form("/games/abc/next", nil, true) },
+			http.StatusInternalServerError, "Something went wrong"},
+		{"upload 500", &fakeGames{}, fakeUploader{err: errors.New("disk full")},
+			func(t *testing.T) *http.Request { return uploadReq(t, "anything") },
+			http.StatusInternalServerError, "Something went wrong"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := do(newServer(tt.g, tt.u, nil), tt.req(t))
+			assertContains(t, rec, tt.wantCode, `class="flash bad"`, tt.wantMsg)
+			if got := rec.Header().Get("HX-Retarget"); got != "#error" {
+				t.Errorf("HX-Retarget = %q, want #error", got)
+			}
+			if got := rec.Header().Get("HX-Reswap"); got != "innerHTML" {
+				t.Errorf("HX-Reswap = %q, want innerHTML", got)
+			}
+			if strings.Contains(rec.Body.String(), "disk full") {
+				t.Error("internal error detail leaked to the browser")
+			}
+		})
+	}
+}
+
+// Without htmx (full page request) a plain-text error is fine: the browser shows it.
+func TestErrors_NonHtmxIsPlainText(t *testing.T) {
+	rec := do(newServer(&fakeGames{err: errors.New("disk full")}, fakeUploader{}, nil),
+		form("/games/abc/answers", url.Values{"seq": {"7"}, "answer_id": {"12"}}, false))
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("HX-Retarget") != "" {
+		t.Errorf("status = %d HX-Retarget = %q; want 500 with no htmx headers", rec.Code, rec.Header().Get("HX-Retarget"))
+	}
+}
+
+// The layout must provide the #error region and tell htmx to swap error responses.
+func TestLayout_HasErrorRegionAndHtmxConfig(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, fakeCats{"Maths"}), httptest.NewRequest(http.MethodGet, "/", nil))
+	assertContains(t, rec, http.StatusOK,
+		`<div id="error" role="alert"></div>`,
+		`name="htmx-config"`,
+		`{"code":"[45]..","swap":true,"error":true}`,
+		"htmx:sendError")
+}
+
 func TestStop(t *testing.T) {
 	tests := []struct {
 		name  string

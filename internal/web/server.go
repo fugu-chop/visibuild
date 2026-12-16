@@ -151,7 +151,7 @@ var (
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	cats, err := s.cats.Categories(r.Context())
 	if err != nil {
-		s.fail(w, "home", err)
+		s.fail(w, r, "home", err)
 		return
 	}
 	if len(cats) == 0 {
@@ -168,7 +168,7 @@ func (s *Server) startGame(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, game.ErrNoCards):
 		s.render(w, r, "message", "message_body", msgNoCards)
 	case err != nil:
-		s.fail(w, "startGame", err, "category", category)
+		s.fail(w, r, "startGame", err, "category", category)
 	default:
 		http.Redirect(w, r, "/games/"+g.ID, http.StatusSeeOther)
 	}
@@ -183,7 +183,7 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 	seq, err1 := strconv.Atoi(r.PostFormValue("seq"))
 	answerID, err2 := strconv.ParseInt(r.PostFormValue("answer_id"), 10, 64)
 	if err := errors.Join(err1, err2); err != nil {
-		http.Error(w, "seq and answer_id must be numbers", http.StatusBadRequest)
+		s.httpError(w, r, http.StatusBadRequest, "seq and answer_id must be numbers")
 		return
 	}
 
@@ -195,9 +195,9 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		// Double-click or an old tab: nothing changed, so show what is current.
 		s.renderCurrent(w, r, id)
 	case errors.Is(err, game.ErrInvalidAnswer):
-		http.Error(w, "that answer is not part of this question", http.StatusBadRequest)
+		s.httpError(w, r, http.StatusBadRequest, "That answer is not part of this question.")
 	case err != nil:
-		s.fail(w, "answer", err, "game_id", id, "seq", seq, "answer_id", answerID)
+		s.fail(w, r, "answer", err, "game_id", id, "seq", seq, "answer_id", answerID)
 	default:
 		// Show the outcome from the game's state, the same way a page reload does,
 		// so both always render the same screen.
@@ -214,7 +214,7 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, game.ErrStaleTurn):
 		s.renderCurrent(w, r, id)
 	case err != nil:
-		s.fail(w, "next", err, "game_id", id)
+		s.fail(w, r, "next", err, "game_id", id)
 	default:
 		s.render(w, r, "game", "game_body", gameView{GameID: id, Turn: &turn})
 	}
@@ -227,7 +227,7 @@ func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, game.ErrGameEnded):
 		s.render(w, r, "message", "message_body", msgEnded)
 	case err != nil:
-		s.fail(w, "stop", err, "game_id", id)
+		s.fail(w, r, "stop", err, "game_id", id)
 	default:
 		pct, ok := score.Percent()
 		s.render(w, r, "score", "", scoreView{HasPercent: ok, Percent: pct, Correct: score.Correct, Answered: score.Answered})
@@ -252,7 +252,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &ve):
 		s.render(w, r, "upload", "upload_result", uploadView{Errors: ve.Errors})
 	case err != nil:
-		s.fail(w, "upload", err)
+		s.fail(w, r, "upload", err)
 	default:
 		s.render(w, r, "upload", "upload_result", uploadView{Saved: true})
 	}
@@ -267,7 +267,7 @@ func (s *Server) renderCurrent(w http.ResponseWriter, r *http.Request, id string
 	case errors.Is(err, game.ErrGameEnded):
 		s.render(w, r, "message", "message_body", msgEnded)
 	case err != nil:
-		s.fail(w, "renderCurrent", err, "game_id", id)
+		s.fail(w, r, "renderCurrent", err, "game_id", id)
 	case g.Phase == game.Answered:
 		c := g.Current.Card
 		s.render(w, r, "game", "game_body", gameView{GameID: id, Review: &reviewView{
@@ -290,7 +290,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page, partial st
 	}
 	var buf bytes.Buffer
 	if err := s.pages[page].ExecuteTemplate(&buf, name, data); err != nil {
-		s.fail(w, "render", err, "page", page, "template", name)
+		s.fail(w, r, "render", err, "page", page, "template", name)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -299,7 +299,23 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page, partial st
 
 // fail logs an unexpected error with context and sends a generic 500; internal
 // details stay in the log, not the browser.
-func (s *Server) fail(w http.ResponseWriter, handler string, err error, attrs ...any) {
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, handler string, err error, attrs ...any) {
 	s.log.Error("request failed", append([]any{"handler", handler, "err", err}, attrs...)...)
-	http.Error(w, "Something went wrong. Please try again.", http.StatusInternalServerError)
+	s.httpError(w, r, http.StatusInternalServerError, "Something went wrong. Please try again.")
+}
+
+// httpError sends an error the user can see. htmx ignores 4xx/5xx bodies unless told
+// otherwise, and swapping one into the request's own target (e.g. #game) would
+// destroy that panel. So for htmx requests the response is redirected into the
+// layout's #error region; the layout configures htmx to swap error responses.
+func (s *Server) httpError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	if r.Header.Get("HX-Request") != "true" {
+		http.Error(w, msg, status)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("HX-Retarget", "#error")
+	w.Header().Set("HX-Reswap", "innerHTML")
+	w.WriteHeader(status)
+	_, _ = io.WriteString(w, `<p class="flash bad">`+template.HTMLEscapeString(msg)+`</p>`)
 }
