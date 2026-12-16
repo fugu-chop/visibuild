@@ -1,0 +1,135 @@
+// Package csvimport parses and validates an uploaded question file. It checks the
+// whole file and reports every problem, so the caller can save all-or-nothing.
+package csvimport
+
+import (
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+
+	"visibuild/internal/card"
+)
+
+var expectedHeader = []string{
+	"question", "category", "answer_1", "answer_2", "answer_3", "answer_4", "correct", "reason",
+}
+
+// RowError is one problem in the file. Row uses spreadsheet numbering: the header is
+// row 1, the first question row 2. Row 0 means the problem is with the file as a whole.
+type RowError struct {
+	Row int
+	Msg string
+}
+
+// ValidationError carries every problem found, so the UI can list them all at once.
+type ValidationError struct {
+	Errors []RowError
+}
+
+func (e *ValidationError) Error() string {
+	return fmt.Sprintf("csv has %d invalid row(s)", len(e.Errors))
+}
+
+// Parse reads a whole CSV file. It returns the cards, or a *ValidationError listing
+// every failing row and no cards.
+func Parse(r io.Reader) ([]card.NewCard, error) {
+	cr := csv.NewReader(r)
+	// Let wrong field counts through so they become row errors instead of aborting the read.
+	cr.FieldsPerRecord = -1
+
+	head, err := cr.Read()
+	if err != nil || !slices.Equal(trimAll(head), expectedHeader) {
+		return nil, &ValidationError{Errors: []RowError{{
+			Row: 1, Msg: "header must be: " + strings.Join(expectedHeader, ","),
+		}}}
+	}
+
+	var (
+		cards []card.NewCard
+		errs  []RowError
+		seen  = map[[2]string]int{} // (category, question) -> first row
+	)
+	for row := 2; ; row++ {
+		rec, err := cr.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			// Malformed CSV (e.g. a stray quote): the reader can't resync, so stop here.
+			errs = append(errs, RowError{Row: row, Msg: fmt.Sprintf("unreadable CSV: %v", err)})
+			break
+		}
+
+		c, msg := parseRow(trimAll(rec))
+		if msg != "" {
+			errs = append(errs, RowError{Row: row, Msg: msg})
+			continue
+		}
+		key := [2]string{c.Category, c.Question}
+		if first, dup := seen[key]; dup {
+			errs = append(errs, RowError{Row: row, Msg: fmt.Sprintf(
+				"duplicate question %q in category %q (first on row %d)", c.Question, c.Category, first)})
+			continue
+		}
+		seen[key] = row
+		cards = append(cards, c)
+	}
+
+	if len(errs) > 0 {
+		return nil, &ValidationError{Errors: errs}
+	}
+	if len(cards) == 0 {
+		return nil, &ValidationError{Errors: []RowError{{Row: 0, Msg: "file has no questions"}}}
+	}
+	return cards, nil
+}
+
+// parseRow validates one already-trimmed record. It returns a message instead of an
+// error because every failure here is user input, not a program fault.
+func parseRow(rec []string) (card.NewCard, string) {
+	if len(rec) != len(expectedHeader) {
+		return card.NewCard{}, fmt.Sprintf("expected %d fields, got %d", len(expectedHeader), len(rec))
+	}
+
+	var blank []string
+	for i, f := range rec {
+		if f == "" {
+			blank = append(blank, expectedHeader[i])
+		}
+	}
+	if len(blank) > 0 {
+		return card.NewCard{}, "empty field(s): " + strings.Join(blank, ", ")
+	}
+
+	correct, err := strconv.Atoi(rec[6])
+	if err != nil || correct < 1 || correct > 4 {
+		return card.NewCard{}, fmt.Sprintf("correct must be a number from 1 to 4, got %q", rec[6])
+	}
+
+	answers := [4]string(rec[2:6])
+	for i := range answers {
+		if slices.Contains(answers[i+1:], answers[i]) {
+			return card.NewCard{}, fmt.Sprintf("the four answers must be different (%q repeats)", answers[i])
+		}
+	}
+
+	return card.NewCard{
+		Question:     rec[0],
+		Category:     rec[1],
+		Answers:      answers,
+		CorrectIndex: correct - 1,
+		Reason:       rec[7],
+	}, ""
+}
+
+func trimAll(fields []string) []string {
+	out := make([]string, len(fields))
+	for i, f := range fields {
+		out[i] = strings.TrimSpace(f)
+	}
+	return out
+}
