@@ -17,12 +17,37 @@ type CardStore interface {
 	SetWeight(ctx context.Context, cardID int64, weight int) error
 }
 
-type Phase int
+// Outcome is the current turn's state. It replaces a phase flag plus a separate
+// "was it correct" bool, which allowed combinations that meant nothing. Unanswered is
+// the zero value, so a new turn needs no explicit reset.
+type Outcome int
 
 const (
-	AwaitingAnswer Phase = iota
-	Answered
+	Unanswered Outcome = iota
+	Correct
+	Wrong
 )
+
+func (o Outcome) Answered() bool { return o != Unanswered }
+
+func (o Outcome) String() string {
+	switch o {
+	case Unanswered:
+		return "Unanswered"
+	case Correct:
+		return "Correct"
+	case Wrong:
+		return "Wrong"
+	}
+	return fmt.Sprintf("Outcome(%d)", int(o))
+}
+
+func outcomeOf(correct bool) Outcome {
+	if correct {
+		return Correct
+	}
+	return Wrong
+}
 
 type Turn struct {
 	// Seq goes up on every showing. Answers must quote it, so a stale or repeated
@@ -36,12 +61,10 @@ type Turn struct {
 type Game struct {
 	ID       string
 	Category string
-	Phase    Phase
 	Current  Turn
-	Score    Score
-	// LastCorrect is kept so a page reload shows the same outcome screen. It is
-	// meaningful only when Phase is Answered.
-	LastCorrect bool
+	// Outcome is kept so a page reload shows the same outcome screen.
+	Outcome Outcome
+	Score   Score
 }
 
 type Result struct {
@@ -110,7 +133,7 @@ func (s *Service) Start(ctx context.Context, category string) (Game, error) {
 	}
 	// The ID only has to be unique (so an old URL never matches a new game after a
 	// restart); it doesn't affect play, so it isn't drawn from the seeded rnd.
-	g := &Game{ID: rand.Text(), Category: category, Phase: AwaitingAnswer, Current: turn}
+	g := &Game{ID: rand.Text(), Category: category, Current: turn}
 	s.current = g
 	return *g, nil
 }
@@ -135,9 +158,9 @@ func (s *Service) Answer(ctx context.Context, id string, seq int, answerID int64
 		return Result{}, fmt.Errorf("game.Answer id=%s: %w", id, ErrGameEnded)
 	}
 	cur := g.Current
-	if g.Phase != AwaitingAnswer || seq != cur.Seq {
-		return Result{}, fmt.Errorf("game.Answer id=%s seq=%d current=%d phase=%d: %w",
-			id, seq, cur.Seq, g.Phase, ErrStaleTurn)
+	if g.Outcome.Answered() || seq != cur.Seq {
+		return Result{}, fmt.Errorf("game.Answer id=%s seq=%d current=%d outcome=%s: %w",
+			id, seq, cur.Seq, g.Outcome, ErrStaleTurn)
 	}
 	chosen, ok := cur.Card.Answer(answerID)
 	if !ok {
@@ -156,7 +179,7 @@ func (s *Service) Answer(ctx context.Context, id string, seq int, answerID int64
 		g.Score.Correct++
 	}
 	// Both outcomes wait for Next, so the user decides when to move on.
-	g.Phase, g.LastCorrect = Answered, chosen.Correct
+	g.Outcome = outcomeOf(chosen.Correct)
 	return Result{Correct: chosen.Correct, CorrectAnswer: cur.Card.CorrectAnswer(), Reason: cur.Card.Reason}, nil
 }
 
@@ -168,14 +191,14 @@ func (s *Service) Next(ctx context.Context, id string) (Turn, error) {
 	if !ok {
 		return Turn{}, fmt.Errorf("game.Next id=%s: %w", id, ErrGameEnded)
 	}
-	if g.Phase != Answered {
+	if !g.Outcome.Answered() {
 		return Turn{}, fmt.Errorf("game.Next id=%s: current question not answered: %w", id, ErrStaleTurn)
 	}
 	next, err := s.nextTurn(ctx, g.Category, g.Current.Card.ID, g.Current.Seq)
 	if err != nil {
 		return Turn{}, fmt.Errorf("game.Next id=%s: %w", id, err)
 	}
-	g.Current, g.Phase = next, AwaitingAnswer
+	g.Current, g.Outcome = next, Unanswered
 	return next, nil
 }
 

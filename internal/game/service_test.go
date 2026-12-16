@@ -77,7 +77,7 @@ func TestStart_ShowsFirstQuestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.ID == "" || g.Phase != game.AwaitingAnswer || g.Current.Card.ID != 2 || len(g.Current.Answers) != 4 {
+	if g.ID == "" || g.Outcome != game.Unanswered || g.Current.Card.ID != 2 || len(g.Current.Answers) != 4 {
 		t.Errorf("game = %+v", g)
 	}
 }
@@ -99,7 +99,7 @@ func TestAnswer_CorrectWaitsForNext(t *testing.T) {
 		t.Errorf("weight after correct = %d, want 2", w)
 	}
 	// The question stays on screen until the user asks for the next one.
-	assertAnswered(t, svc, g.ID, cur, true)
+	assertAnswered(t, svc, g.ID, cur, game.Correct)
 
 	next, err := svc.Next(ctx, g.ID)
 	if err != nil {
@@ -107,6 +107,10 @@ func TestAnswer_CorrectWaitsForNext(t *testing.T) {
 	}
 	if next.Card.ID == cur.Card.ID || next.Seq != cur.Seq+1 {
 		t.Errorf("next turn = %+v, want a different card with seq %d", next, cur.Seq+1)
+	}
+	// The previous turn's outcome must not leak into the new one.
+	if g, _ := svc.Get(g.ID); g.Outcome != game.Unanswered {
+		t.Errorf("outcome after Next = %v, want Unanswered", g.Outcome)
 	}
 }
 
@@ -125,7 +129,7 @@ func TestAnswer_WrongWaitsForNext(t *testing.T) {
 	if w := st.weight(cur.Card.ID); w != 2 {
 		t.Errorf("weight after wrong = %d, want 2", w)
 	}
-	assertAnswered(t, svc, g.ID, cur, false)
+	assertAnswered(t, svc, g.ID, cur, game.Wrong)
 
 	next, err := svc.Next(ctx, g.ID)
 	if err != nil {
@@ -136,15 +140,22 @@ func TestAnswer_WrongWaitsForNext(t *testing.T) {
 	}
 }
 
-func assertAnswered(t *testing.T, svc *game.Service, id string, turn game.Turn, wantCorrect bool) {
+func assertAnswered(t *testing.T, svc *game.Service, id string, turn game.Turn, want game.Outcome) {
 	t.Helper()
 	g, err := svc.Get(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if g.Phase != game.Answered || g.Current.Seq != turn.Seq || g.LastCorrect != wantCorrect {
-		t.Errorf("phase=%v seq=%d lastCorrect=%v; want Answered, %d, %v",
-			g.Phase, g.Current.Seq, g.LastCorrect, turn.Seq, wantCorrect)
+	if g.Outcome != want || g.Current.Seq != turn.Seq {
+		t.Errorf("outcome=%v seq=%d; want %v, %d", g.Outcome, g.Current.Seq, want, turn.Seq)
+	}
+}
+
+func TestOutcome_Answered(t *testing.T) {
+	for o, want := range map[game.Outcome]bool{game.Unanswered: false, game.Correct: true, game.Wrong: true} {
+		if got := o.Answered(); got != want {
+			t.Errorf("%v.Answered() = %v, want %v", o, got, want)
+		}
 	}
 }
 
@@ -181,7 +192,7 @@ func TestAnswer_SingleCardOldSeqRejected(t *testing.T) {
 	}
 }
 
-func TestNext_RejectedWhileAwaitingAnswer(t *testing.T) {
+func TestNext_RejectedWhileUnanswered(t *testing.T) {
 	svc, _ := newService(mkCard(1, ""), mkCard(2, ""))
 	g, _ := svc.Start(ctx, "")
 	if _, err := svc.Next(ctx, g.ID); !errors.Is(err, game.ErrStaleTurn) {

@@ -276,10 +276,10 @@ func (s *Server) renderCurrent(w http.ResponseWriter, r *http.Request, id string
 		s.render(w, r, "message", "message_body", msgEnded)
 	case err != nil:
 		s.fail(w, r, "renderCurrent", err, "game_id", id)
-	case g.Phase == game.Answered:
+	case g.Outcome.Answered():
 		c := g.Current.Card
 		s.render(w, r, "game", "game_body", gameView{GameID: id, Review: &reviewView{
-			Correct: g.LastCorrect, Question: c.Question, CorrectAnswer: c.CorrectAnswer().Text, Reason: c.Reason,
+			Correct: g.Outcome == game.Correct, Question: c.Question, CorrectAnswer: c.CorrectAnswer().Text, Reason: c.Reason,
 		}})
 	default:
 		s.render(w, r, "game", "game_body", gameView{GameID: id, Turn: &g.Current})

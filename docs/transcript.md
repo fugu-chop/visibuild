@@ -204,3 +204,20 @@ The low-severity ones (6–10): the outcome screen drops the category, there's n
 > Export a transcript of this session to `.md`. Record my exact prompts, with summaries of your responses.
 
 **Response:** This file.
+
+## 13. Outcome type
+
+> `LastCorrect` on `Service` seems to only be valid in certain scenarios and could create conflicting interpretation. Fold it into an `Outcome` type and highlight how the rendering code needs to change.
+
+**Response:** Planned in plan mode. Pointed out that `LastCorrect` was on `game.Game`, not `Service`, and was only meaningful together with `Phase`. Asked which shape `Outcome` should take; the user chose an enum that also replaces `Phase`.
+- **Domain:** `Outcome` (`Unanswered` as the zero value, `Correct`, `Wrong`) with `Answered()` and `String()` methods replaced `Phase` and `LastCorrect`. That cut the four possible combinations, one of them meaningless, down to three valid states. `Result.Correct` stayed a bool, because an answer is always right or wrong.
+- **Rendering:** two lines in `renderCurrent` changed: `case g.Outcome.Answered()` and `Correct: g.Outcome == game.Correct`. `reviewView` and `game.html` were unchanged.
+- **Tests:** written first and seen failing. Added a check that `Next` resets the outcome to `Unanswered`, plus `TestOutcome_Answered`. One screen-reader test had relied on `LastCorrect` defaulting to false; it now sets `game.Wrong` explicitly.
+- **Docs:** updated the README's answer flow and state diagram.
+- **Verified:** `go test ./...` passed and `golangci-lint` reported 0 issues. Not checked in the running app. Not committed.
+
+## 14. Transcript update
+
+> Update `docs/transcript.md` with my exact prompt and a summary of your response
+
+**Response:** Added sections 13 and 14.

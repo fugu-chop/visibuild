@@ -141,15 +141,15 @@ func TestUploadPage_BackLinkInsteadOfNav(t *testing.T) {
 // While a game is in progress the nav is hidden; Stop is the way out.
 func TestNav_HiddenDuringGame(t *testing.T) {
 	tests := []struct {
-		name  string
-		phase game.Phase
+		name    string
+		outcome game.Outcome
 	}{
-		{"awaiting answer", game.AwaitingAnswer},
-		{"answered, waiting for Next", game.Answered},
+		{"awaiting answer", game.Unanswered},
+		{"answered, waiting for Next", game.Correct},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := &fakeGames{game: game.Game{ID: "abc", Phase: tt.phase, Current: sampleTurn()}}
+			g := &fakeGames{game: game.Game{ID: "abc", Outcome: tt.outcome, Current: sampleTurn()}}
 			rec := do(newServer(g, fakeUploader{}, nil), httptest.NewRequest(http.MethodGet, "/games/abc", nil))
 			assertContains(t, rec, http.StatusOK, "<html", "Stop game")
 			if strings.Contains(rec.Body.String(), "<nav") {
@@ -205,7 +205,7 @@ func TestShowGame_Ended(t *testing.T) {
 
 func TestAnswer_CorrectShowsCongratsAndWaitsForNext(t *testing.T) {
 	g := &fakeGames{
-		game:   game.Game{ID: "abc", Phase: game.Answered, LastCorrect: true, Current: sampleTurn()},
+		game:   game.Game{ID: "abc", Outcome: game.Correct, Current: sampleTurn()},
 		result: game.Result{Correct: true},
 	}
 	rec := do(newServer(g, fakeUploader{}, nil),
@@ -228,7 +228,7 @@ func TestAnswer_CorrectShowsCongratsAndWaitsForNext(t *testing.T) {
 func TestAnswer_WrongShowsAnswerReasonAndNext(t *testing.T) {
 	turn := sampleTurn()
 	g := &fakeGames{
-		game:   game.Game{ID: "abc", Phase: game.Answered, LastCorrect: false, Current: turn},
+		game:   game.Game{ID: "abc", Outcome: game.Wrong, Current: turn},
 		result: game.Result{Correct: false, CorrectAnswer: turn.Card.Answers[1], Reason: turn.Card.Reason},
 	}
 	rec := do(newServer(g, fakeUploader{}, nil),
@@ -239,7 +239,7 @@ func TestAnswer_WrongShowsAnswerReasonAndNext(t *testing.T) {
 
 // Reloading after a correct answer keeps the user on the outcome screen.
 func TestShowGame_AfterCorrectAnswerReload(t *testing.T) {
-	g := &fakeGames{game: game.Game{ID: "abc", Phase: game.Answered, LastCorrect: true, Current: sampleTurn()}}
+	g := &fakeGames{game: game.Game{ID: "abc", Outcome: game.Correct, Current: sampleTurn()}}
 	rec := do(newServer(g, fakeUploader{}, nil), httptest.NewRequest(http.MethodGet, "/games/abc", nil))
 	assertContains(t, rec, http.StatusOK, "<html", "Correct!", "/games/abc/next")
 	assertNoQuestionForm(t, rec)
@@ -268,10 +268,10 @@ func TestOutcomes_AnnouncedToScreenReaders(t *testing.T) {
 		want string
 	}{
 		{"correct", func(*testing.T) *http.Request { return httptest.NewRequest(http.MethodGet, "/games/abc", nil) },
-			&fakeGames{game: game.Game{ID: "abc", Phase: game.Answered, LastCorrect: true, Current: sampleTurn()}},
+			&fakeGames{game: game.Game{ID: "abc", Outcome: game.Correct, Current: sampleTurn()}},
 			fakeUploader{}, `<p class="flash ok" role="alert">Correct!</p>`},
 		{"wrong", func(*testing.T) *http.Request { return httptest.NewRequest(http.MethodGet, "/games/abc", nil) },
-			&fakeGames{game: game.Game{ID: "abc", Phase: game.Answered, Current: sampleTurn()}},
+			&fakeGames{game: game.Game{ID: "abc", Outcome: game.Wrong, Current: sampleTurn()}},
 			fakeUploader{}, `<p class="flash bad" role="alert">Not quite.</p>`},
 		{"upload saved", func(t *testing.T) *http.Request { return uploadReq(t, "x") },
 			&fakeGames{}, fakeUploader{}, `<p class="flash ok" role="alert">Questions uploaded.</p>`},

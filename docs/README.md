@@ -80,7 +80,7 @@ browser ──POST /games/{id}/answers (seq, answer_id)──► web
             ├─ reject if game ended, seq is stale, or answer isn't on this card
             ├─ w := card.NextWeight(weight, correct)     +1 wrong / -1 right, clamped 1..10
             ├─ store.SetWeight(cardID, w)
-            └─ score++, phase = Answered, LastCorrect = correct
+            └─ score++, outcome = Correct | Wrong
   web ──► renderCurrent(id)       same code path as a page reload
             ├─ correct → "Correct!" + Next button
             └─ wrong   → correct answer + reason + Next button
@@ -143,7 +143,7 @@ Stopping, starting another game, an upload and a server restart all leave the ID
 ### Game states
 
 ```
-Start ─► AwaitingAnswer ──answer (right or wrong)──► Answered ──Next──► AwaitingAnswer (next card)
+Start ─► Unanswered ──answer──► Correct | Wrong ──Next──► Unanswered (next card)
 Stop / new game / new upload ─► no longer current (any request for it shows "game has ended")
 ```
 
