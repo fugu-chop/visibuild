@@ -114,6 +114,30 @@ func TestNav_ShowsUploadLinkOnOtherPages(t *testing.T) {
 	assertContains(t, rec, http.StatusOK, `<a href="/upload">Upload questions</a>`)
 }
 
+func TestNav_HasNoPlayLink(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, fakeCats{"Maths"}), httptest.NewRequest(http.MethodGet, "/", nil))
+	if strings.Contains(rec.Body.String(), ">Play</a>") {
+		t.Error("nav still has a Play link")
+	}
+}
+
+// With its only link hidden, the nav is left out rather than rendered empty.
+func TestNav_OmittedWhenNothingUploaded(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, nil), httptest.NewRequest(http.MethodGet, "/", nil))
+	if strings.Contains(rec.Body.String(), "<nav") {
+		t.Error("empty nav rendered on the no-questions page")
+	}
+}
+
+// The nav's only link points at the upload page itself, so it's replaced by Back.
+func TestUploadPage_BackLinkInsteadOfNav(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, fakeCats{"Maths"}), httptest.NewRequest(http.MethodGet, "/upload", nil))
+	assertContains(t, rec, http.StatusOK, `<a href="/">Back</a>`)
+	if strings.Contains(rec.Body.String(), "<nav") {
+		t.Error("nav shown on the upload page")
+	}
+}
+
 // While a game is in progress the nav is hidden; Stop is the way out.
 func TestNav_HiddenDuringGame(t *testing.T) {
 	tests := []struct {
@@ -143,7 +167,6 @@ func TestNav_ShownWhenNoGameInProgress(t *testing.T) {
 	}{
 		{"score page", &fakeGames{score: game.Score{Correct: 1, Answered: 1}}, form("/games/abc/stop", nil, false)},
 		{"ended game", &fakeGames{err: game.ErrGameEnded}, httptest.NewRequest(http.MethodGet, "/games/old", nil)},
-		{"upload page", &fakeGames{}, httptest.NewRequest(http.MethodGet, "/upload", nil)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

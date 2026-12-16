@@ -102,25 +102,24 @@ type reviewView struct {
 
 // layoutView wraps a page's own view model with what the shared layout needs.
 type layoutView struct {
-	ShowNav       bool
-	ShowUploadNav bool
-	Content       any
+	ShowNav bool // the nav holds only the upload link
+	Content any
 }
 
-// newLayoutView decides what the nav shows, based on the page being rendered:
-//   - a game in progress (gameView) hides the whole nav, so Stop is the only way out
-//     and the score is always shown;
-//   - a message that already links to /upload hides the nav's upload link, so there's
-//     only one way to it on screen.
+// newLayoutView hides the nav when its upload link isn't wanted:
+//   - a game in progress (gameView), so Stop is the only way out and the score is
+//     always shown;
+//   - the upload page itself (uploadView), which has a Back link instead;
+//   - a message that already links to /upload, so there's only one way to it on screen.
 func newLayoutView(content any) layoutView {
-	lv := layoutView{ShowNav: true, ShowUploadNav: true, Content: content}
+	show := true
 	switch v := content.(type) {
-	case gameView:
-		lv.ShowNav = false
+	case gameView, uploadView:
+		show = false
 	case messageView:
-		lv.ShowUploadNav = v.LinkURL != "/upload"
+		show = v.LinkURL != "/upload"
 	}
-	return lv
+	return layoutView{ShowNav: show, Content: content}
 }
 
 type messageView struct {
