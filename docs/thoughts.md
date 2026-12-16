@@ -16,7 +16,7 @@ Technology choices were driven by practical, end user concerns.
 
 The app should be self-contained, relatively small and easily run on a Macbook Neo (my wife's device of choice). It should run in a web-browser for ease of use.
 
-My wife is not a developer. She should not have to install Docker Desktop and other dependencies to get an app working.
+My wife is not a developer. She should not have to install Docker Desktop and other dependencies to get an app working. The tradeoff is that she needs to open Command Line and run `chmod u+x` on the file.
 
 Go compiles to a single binary and can be run as-is, without downloading extra stuff.
 
