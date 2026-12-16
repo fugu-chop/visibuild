@@ -141,16 +141,22 @@ func TestShowGame_Ended(t *testing.T) {
 	assertContains(t, rec, http.StatusOK, "ended", `href="/"`)
 }
 
-func TestAnswer_CorrectShowsCongratsAndNextQuestion(t *testing.T) {
-	next := sampleTurn()
-	next.Seq = 8
-	g := &fakeGames{result: game.Result{Correct: true, Next: &next}}
+func TestAnswer_CorrectShowsCongratsAndWaitsForNext(t *testing.T) {
+	g := &fakeGames{
+		game:   game.Game{ID: "abc", Phase: game.Answered, LastCorrect: true, Current: sampleTurn()},
+		result: game.Result{Correct: true},
+	}
 	rec := do(newServer(g, fakeUploader{}, nil),
 		form("/games/abc/answers", url.Values{"seq": {"7"}, "answer_id": {"12"}}, true))
 
-	assertContains(t, rec, http.StatusOK, "Correct!", `value="8"`)
-	if strings.Contains(rec.Body.String(), "<html") {
+	assertContains(t, rec, http.StatusOK, "Correct!", "/games/abc/next")
+	assertNoQuestionForm(t, rec)
+	body := rec.Body.String()
+	if strings.Contains(body, "<html") {
 		t.Error("htmx request got a full page, want partial")
+	}
+	if strings.Contains(body, "Not quite") {
+		t.Error("correct answer shown as wrong")
 	}
 	if g.gotSeq != 7 || g.gotAnsr != 12 {
 		t.Errorf("Answer got seq=%d answer=%d, want 7, 12", g.gotSeq, g.gotAnsr)
@@ -160,12 +166,37 @@ func TestAnswer_CorrectShowsCongratsAndNextQuestion(t *testing.T) {
 func TestAnswer_WrongShowsAnswerReasonAndNext(t *testing.T) {
 	turn := sampleTurn()
 	g := &fakeGames{
-		game:   game.Game{ID: "abc", Phase: game.Reviewing, Current: turn},
+		game:   game.Game{ID: "abc", Phase: game.Answered, LastCorrect: false, Current: turn},
 		result: game.Result{Correct: false, CorrectAnswer: turn.Card.Answers[1], Reason: turn.Card.Reason},
 	}
 	rec := do(newServer(g, fakeUploader{}, nil),
 		form("/games/abc/answers", url.Values{"seq": {"7"}, "answer_id": {"11"}}, true))
-	assertContains(t, rec, http.StatusOK, "<strong>4</strong>", "Two plus two equals four.", "/games/abc/next")
+	assertContains(t, rec, http.StatusOK, "Not quite", "<strong>4</strong>", "Two plus two equals four.", "/games/abc/next")
+	assertNoQuestionForm(t, rec)
+}
+
+// Reloading after a correct answer keeps the user on the outcome screen.
+func TestShowGame_AfterCorrectAnswerReload(t *testing.T) {
+	g := &fakeGames{game: game.Game{ID: "abc", Phase: game.Answered, LastCorrect: true, Current: sampleTurn()}}
+	rec := do(newServer(g, fakeUploader{}, nil), httptest.NewRequest(http.MethodGet, "/games/abc", nil))
+	assertContains(t, rec, http.StatusOK, "<html", "Correct!", "/games/abc/next")
+	assertNoQuestionForm(t, rec)
+}
+
+func TestNext_ShowsNextQuestion(t *testing.T) {
+	next := sampleTurn()
+	next.Seq = 8
+	g := &fakeGames{turn: next}
+	rec := do(newServer(g, fakeUploader{}, nil), form("/games/abc/next", nil, true))
+	assertContains(t, rec, http.StatusOK, "What is 2", `name="seq" value="8"`)
+}
+
+// The answer buttons must be gone once answered, so the outcome can't be answered again.
+func assertNoQuestionForm(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if strings.Contains(rec.Body.String(), `name="answer_id"`) {
+		t.Error("answer buttons still shown after answering")
+	}
 }
 
 func TestAnswer_StaleRerendersCurrentState(t *testing.T) {

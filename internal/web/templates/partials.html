@@ -1,12 +1,17 @@
 {{/* Everything a game screen can show. Rendered alone for htmx, inside the layout otherwise. */}}
 {{define "game_body"}}
 <div id="game">
-  {{if .Flash}}<p class="flash ok">{{.Flash}}</p>{{end}}
   {{with .Review}}
-    <p class="flash bad">Not quite.</p>
-    <h2>{{.Question}}</h2>
-    <p>The correct answer is <strong>{{.CorrectAnswer}}</strong>.</p>
-    <p>{{.Reason}}</p>
+    {{if .Correct}}
+      <p class="flash ok">Correct!</p>
+      <h2>{{.Question}}</h2>
+      <p>Well done: <strong>{{.CorrectAnswer}}</strong> is right.</p>
+    {{else}}
+      <p class="flash bad">Not quite.</p>
+      <h2>{{.Question}}</h2>
+      <p>The correct answer is <strong>{{.CorrectAnswer}}</strong>.</p>
+      <p>{{.Reason}}</p>
+    {{end}}
     <button hx-post="/games/{{$.GameID}}/next" hx-target="#game" hx-swap="outerHTML" autofocus>Next</button>
   {{else}}
     {{with .Turn}}

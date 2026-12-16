@@ -23,7 +23,7 @@ type Phase int
 
 const (
 	AwaitingAnswer Phase = iota
-	Reviewing            // answered wrong; showing the reason until the user picks Next
+	Answered             // showing the outcome until the user picks Next, right or wrong
 )
 
 // Turn is one showing of a question.
@@ -43,6 +43,9 @@ type Game struct {
 	Phase    Phase
 	Current  Turn
 	Score    Score
+	// LastCorrect is the outcome of answering Current. Meaningful only when Phase is
+	// Answered; kept here so a page reload shows the same outcome screen.
+	LastCorrect bool
 }
 
 // Result is the outcome of answering.
@@ -50,7 +53,6 @@ type Result struct {
 	Correct       bool
 	CorrectAnswer card.Answer
 	Reason        string
-	Next          *Turn // set when correct: the game moves straight on
 }
 
 type Score struct {
@@ -136,26 +138,16 @@ func (s *Service) Answer(ctx context.Context, id string, seq int, answerID int64
 		return Result{}, fmt.Errorf("game.Answer id=%s card=%d: %w", id, cur.Card.ID, err)
 	}
 
-	res := Result{Correct: chosen.Correct, CorrectAnswer: cur.Card.CorrectAnswer(), Reason: cur.Card.Reason}
 	g.Score.Answered++
-	if !chosen.Correct {
-		g.Phase = Reviewing
-		return res, nil
+	if chosen.Correct {
+		g.Score.Correct++
 	}
-
-	g.Score.Correct++
-	next, err := s.nextTurn(ctx, g.Category, cur.Card.ID, cur.Seq)
-	if err != nil {
-		// The answer is already counted; leave the user in review so Next can retry the pick.
-		g.Phase = Reviewing
-		return Result{}, fmt.Errorf("game.Answer id=%s pick next: %w", id, err)
-	}
-	g.Current = next
-	res.Next = &next
-	return res, nil
+	// Both outcomes wait for Next, so the user decides when to move on.
+	g.Phase, g.LastCorrect = Answered, chosen.Correct
+	return Result{Correct: chosen.Correct, CorrectAnswer: cur.Card.CorrectAnswer(), Reason: cur.Card.Reason}, nil
 }
 
-// Next moves on after a wrong answer.
+// Next moves on to a new question once the current one has been answered.
 func (s *Service) Next(ctx context.Context, id string) (Turn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -164,8 +156,8 @@ func (s *Service) Next(ctx context.Context, id string) (Turn, error) {
 	if !ok {
 		return Turn{}, fmt.Errorf("game.Next id=%s: %w", id, ErrGameEnded)
 	}
-	if g.Phase != Reviewing {
-		return Turn{}, fmt.Errorf("game.Next id=%s: not reviewing: %w", id, ErrStaleTurn)
+	if g.Phase != Answered {
+		return Turn{}, fmt.Errorf("game.Next id=%s: current question not answered: %w", id, ErrStaleTurn)
 	}
 	next, err := s.nextTurn(ctx, g.Category, g.Current.Card.ID, g.Current.Seq)
 	if err != nil {

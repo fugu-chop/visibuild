@@ -83,7 +83,7 @@ func TestStart_ShowsFirstQuestion(t *testing.T) {
 	}
 }
 
-func TestAnswer_Correct(t *testing.T) {
+func TestAnswer_CorrectWaitsForNext(t *testing.T) {
 	svc, st := newService(mkCard(1, ""), mkCard(2, ""))
 	st.cards[0].Weight, st.cards[1].Weight = 3, 3
 	g, _ := svc.Start(ctx, "")
@@ -93,21 +93,25 @@ func TestAnswer_Correct(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Correct || res.Next == nil {
-		t.Fatalf("result = %+v, want correct with next turn", res)
-	}
-	if res.Next.Card.ID == cur.Card.ID {
-		t.Error("next question repeats the previous one")
-	}
-	if res.Next.Seq != cur.Seq+1 {
-		t.Errorf("next seq = %d, want %d", res.Next.Seq, cur.Seq+1)
+	if !res.Correct || res.CorrectAnswer.ID != correctID(cur.Card) {
+		t.Errorf("result = %+v, want correct", res)
 	}
 	if w := st.weight(cur.Card.ID); w != 2 {
 		t.Errorf("weight after correct = %d, want 2", w)
 	}
+	// The question stays on screen until the user asks for the next one.
+	assertAnswered(t, svc, g.ID, cur, true)
+
+	next, err := svc.Next(ctx, g.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Card.ID == cur.Card.ID || next.Seq != cur.Seq+1 {
+		t.Errorf("next turn = %+v, want a different card with seq %d", next, cur.Seq+1)
+	}
 }
 
-func TestAnswer_WrongThenNext(t *testing.T) {
+func TestAnswer_WrongWaitsForNext(t *testing.T) {
 	svc, st := newService(mkCard(1, ""), mkCard(2, ""))
 	g, _ := svc.Start(ctx, "")
 	cur := g.Current
@@ -116,15 +120,13 @@ func TestAnswer_WrongThenNext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Correct || res.Next != nil || res.CorrectAnswer.ID != correctID(cur.Card) || res.Reason != "R" {
+	if res.Correct || res.CorrectAnswer.ID != correctID(cur.Card) || res.Reason != "R" {
 		t.Errorf("result = %+v", res)
 	}
 	if w := st.weight(cur.Card.ID); w != 2 {
 		t.Errorf("weight after wrong = %d, want 2", w)
 	}
-	if g, _ := svc.Get(g.ID); g.Phase != game.Reviewing {
-		t.Errorf("phase = %v, want Reviewing", g.Phase)
-	}
+	assertAnswered(t, svc, g.ID, cur, false)
 
 	next, err := svc.Next(ctx, g.ID)
 	if err != nil {
@@ -135,27 +137,49 @@ func TestAnswer_WrongThenNext(t *testing.T) {
 	}
 }
 
-func TestAnswer_OnlyOncePerTurn(t *testing.T) {
-	svc, _ := newService(mkCard(1, "")) // single card: the same card comes back
-	g, _ := svc.Start(ctx, "")
-	seq, ansID := g.Current.Seq, correctID(g.Current.Card)
-
-	if _, err := svc.Answer(ctx, g.ID, seq, ansID); err != nil {
+// assertAnswered checks the game is waiting for Next with turn still current.
+func assertAnswered(t *testing.T, svc *game.Service, id string, turn game.Turn, wantCorrect bool) {
+	t.Helper()
+	g, err := svc.Get(id)
+	if err != nil {
 		t.Fatal(err)
 	}
-	// Same card is on screen again, but the old seq must not count twice.
-	if _, err := svc.Answer(ctx, g.ID, seq, ansID); !errors.Is(err, game.ErrStaleTurn) {
-		t.Errorf("resubmit err = %v, want ErrStaleTurn", err)
+	if g.Phase != game.Answered || g.Current.Seq != turn.Seq || g.LastCorrect != wantCorrect {
+		t.Errorf("phase=%v seq=%d lastCorrect=%v; want Answered, %d, %v",
+			g.Phase, g.Current.Seq, g.LastCorrect, turn.Seq, wantCorrect)
 	}
 }
 
-func TestAnswer_RejectedWhileReviewing(t *testing.T) {
-	svc, _ := newService(mkCard(1, ""), mkCard(2, ""))
-	g, _ := svc.Start(ctx, "")
-	_, _ = svc.Answer(ctx, g.ID, g.Current.Seq, wrongID(g.Current.Card))
+func TestAnswer_OnlyOncePerTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		first func(card.Card) int64
+	}{{"after correct", correctID}, {"after wrong", wrongID}} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := newService(mkCard(1, ""), mkCard(2, ""))
+			g, _ := svc.Start(ctx, "")
+			if _, err := svc.Answer(ctx, g.ID, g.Current.Seq, tc.first(g.Current.Card)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.Answer(ctx, g.ID, g.Current.Seq, correctID(g.Current.Card)); !errors.Is(err, game.ErrStaleTurn) {
+				t.Errorf("second answer err = %v, want ErrStaleTurn", err)
+			}
+		})
+	}
+}
 
-	if _, err := svc.Answer(ctx, g.ID, g.Current.Seq, correctID(g.Current.Card)); !errors.Is(err, game.ErrStaleTurn) {
-		t.Errorf("err = %v, want ErrStaleTurn", err)
+// A one-card deck shows the same card again; the old seq must not count twice.
+func TestAnswer_SingleCardOldSeqRejected(t *testing.T) {
+	svc, _ := newService(mkCard(1, ""))
+	g, _ := svc.Start(ctx, "")
+	seq, ansID := g.Current.Seq, correctID(g.Current.Card)
+
+	_, _ = svc.Answer(ctx, g.ID, seq, ansID)
+	if _, err := svc.Next(ctx, g.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Answer(ctx, g.ID, seq, ansID); !errors.Is(err, game.ErrStaleTurn) {
+		t.Errorf("old seq err = %v, want ErrStaleTurn", err)
 	}
 }
 
@@ -196,8 +220,9 @@ func TestStop_Score(t *testing.T) {
 	svc, _ := newService(mkCard(1, ""), mkCard(2, ""))
 	g, _ := svc.Start(ctx, "")
 
-	res, _ := svc.Answer(ctx, g.ID, g.Current.Seq, correctID(g.Current.Card)) // right
-	_, _ = svc.Answer(ctx, g.ID, res.Next.Seq, wrongID(res.Next.Card))        // wrong
+	_, _ = svc.Answer(ctx, g.ID, g.Current.Seq, correctID(g.Current.Card)) // right
+	next, _ := svc.Next(ctx, g.ID)
+	_, _ = svc.Answer(ctx, g.ID, next.Seq, wrongID(next.Card)) // wrong
 
 	score, err := svc.Stop(g.ID)
 	if err != nil {

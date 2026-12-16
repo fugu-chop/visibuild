@@ -89,12 +89,12 @@ func (s *Server) Routes() http.Handler {
 
 type gameView struct {
 	GameID string
-	Flash  string
-	Turn   *game.Turn
-	Review *reviewView
+	Turn   *game.Turn  // set while waiting for an answer
+	Review *reviewView // set once answered, until Next
 }
 
 type reviewView struct {
+	Correct       bool
 	Question      string
 	CorrectAnswer string
 	Reason        string
@@ -132,7 +132,7 @@ type uploadView struct {
 }
 
 var (
-	msgEnded   = messageView{"This game has ended.", "/", "Start a new game"}
+	msgEnded = messageView{"This game has ended.", "/", "Start a new game"}
 	// Link text differs from the nav's "Upload questions" so the page doesn't repeat itself.
 	msgNoCards = messageView{"No questions to play yet.", "/upload", "Upload a question file to start"}
 )
@@ -178,7 +178,7 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := s.games.Answer(r.Context(), id, seq, answerID)
+	_, err := s.games.Answer(r.Context(), id, seq, answerID)
 	switch {
 	case errors.Is(err, game.ErrGameEnded):
 		s.render(w, r, "message", "message_body", msgEnded)
@@ -189,17 +189,10 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that answer is not part of this question", http.StatusBadRequest)
 	case err != nil:
 		s.fail(w, "answer", err, "game_id", id, "seq", seq, "answer_id", answerID)
-	case res.Correct:
-		s.render(w, r, "game", "game_body", gameView{GameID: id, Flash: "Correct!", Turn: res.Next})
 	default:
-		g, err := s.games.Get(id)
-		if err != nil {
-			s.fail(w, "answer", err, "game_id", id)
-			return
-		}
-		s.render(w, r, "game", "game_body", gameView{GameID: id, Review: &reviewView{
-			Question: g.Current.Card.Question, CorrectAnswer: res.CorrectAnswer.Text, Reason: res.Reason,
-		}})
+		// Show the outcome from the game's state, the same way a page reload does,
+		// so both always render the same screen.
+		s.renderCurrent(w, r, id)
 	}
 }
 
@@ -258,7 +251,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 
 // Helpers.
 
-// renderCurrent shows a game as it stands: the question, or the review after a wrong answer.
+// renderCurrent shows a game as it stands: the question, or the outcome of answering it.
 func (s *Server) renderCurrent(w http.ResponseWriter, r *http.Request, id string) {
 	g, err := s.games.Get(id)
 	switch {
@@ -266,10 +259,10 @@ func (s *Server) renderCurrent(w http.ResponseWriter, r *http.Request, id string
 		s.render(w, r, "message", "message_body", msgEnded)
 	case err != nil:
 		s.fail(w, "renderCurrent", err, "game_id", id)
-	case g.Phase == game.Reviewing:
+	case g.Phase == game.Answered:
 		c := g.Current.Card
 		s.render(w, r, "game", "game_body", gameView{GameID: id, Review: &reviewView{
-			Question: c.Question, CorrectAnswer: c.CorrectAnswer().Text, Reason: c.Reason,
+			Correct: g.LastCorrect, Question: c.Question, CorrectAnswer: c.CorrectAnswer().Text, Reason: c.Reason,
 		}})
 	default:
 		s.render(w, r, "game", "game_body", gameView{GameID: id, Turn: &g.Current})

@@ -80,10 +80,19 @@ browser ──POST /games/{id}/answers (seq, answer_id)──► web
             ├─ reject if game ended, seq is stale, or answer isn't on this card
             ├─ w := card.NextWeight(weight, correct)     +1 wrong / -1 right, clamped 1..10
             ├─ store.SetWeight(cardID, w)
-            ├─ correct → Pick next card, shuffle answers → new turn
-            └─ wrong   → phase = Reviewing (wait for "Next")
-  web ◄── Result ── renders the #game panel (htmx swaps it in place)
+            └─ score++, phase = Answered, LastCorrect = correct
+  web ──► renderCurrent(id)       same code path as a page reload
+            ├─ correct → "Correct!" + Next button
+            └─ wrong   → correct answer + reason + Next button
+  web ◄── #game panel (htmx swaps it in place)
+
+browser ──POST /games/{id}/next──► web
+  web ──► game.Service.Next(id)   rejected unless phase = Answered
+            └─ Pick next card (not the one just shown), shuffle answers → new turn
+  web ◄── #game panel with the new question
 ```
+
+Both outcomes wait for **Next**, so the user decides when to move on. This differs from `requirements.md`, which says a correct answer moves straight on; it was changed on request.
 
 ### Request flow: uploading a CSV
 
@@ -129,9 +138,7 @@ Stopping, an upload and a server restart all leave the game out of the map, so o
 ### Game states
 
 ```
-Start ─► AwaitingAnswer ──correct──► AwaitingAnswer (next card)
-               │
-               └──wrong──► Reviewing ──Next──► AwaitingAnswer
+Start ─► AwaitingAnswer ──answer (right or wrong)──► Answered ──Next──► AwaitingAnswer (next card)
 Stop / new upload ─► removed (any request for it shows "game has ended")
 ```
 
