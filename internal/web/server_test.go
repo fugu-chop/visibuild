@@ -246,6 +246,18 @@ func TestShowGame_AfterCorrectAnswerReload(t *testing.T) {
 	assertNoQuestionForm(t, rec)
 }
 
+// htmx only moves focus to [autofocus] after a swap. Without it, focus falls back to
+// the top of the page after Next and keyboard users must tab back to the answers.
+func TestQuestion_FirstAnswerHasFocus(t *testing.T) {
+	g := &fakeGames{turn: sampleTurn()}
+	rec := do(newServer(g, fakeUploader{}, nil), form("/games/abc/next", nil, true))
+	body := rec.Body.String()
+	assertContains(t, rec, http.StatusOK, `name="answer_id" value="11" autofocus>`)
+	if n := strings.Count(body, "autofocus"); n != 1 {
+		t.Errorf("autofocus count = %d, want 1 (first answer only)", n)
+	}
+}
+
 func TestNext_ShowsNextQuestion(t *testing.T) {
 	next := sampleTurn()
 	next.Seq = 8

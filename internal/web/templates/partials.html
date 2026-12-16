@@ -21,7 +21,8 @@
           action="/games/{{$.GameID}}/answers" method="post">
       <input type="hidden" name="seq" value="{{.Seq}}">
       <div class="answers">
-        {{range .Answers}}<button type="submit" name="answer_id" value="{{.ID}}">{{.Text}}</button>{{end}}
+        {{/* autofocus: htmx focuses it after the swap, so keyboard users land on the answers. */}}
+        {{range $i, $a := .Answers}}<button type="submit" name="answer_id" value="{{$a.ID}}"{{if eq $i 0}} autofocus{{end}}>{{$a.Text}}</button>{{end}}
       </div>
     </form>
     {{end}}
