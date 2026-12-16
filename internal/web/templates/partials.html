@@ -1,13 +1,15 @@
-{{/* Everything a game screen can show. Rendered alone for htmx, inside the layout otherwise. */}}
+{{/* Everything a game screen can show. Rendered alone for htmx, inside the layout otherwise.
+     Flash messages use role="alert": they arrive as new content in a swap, and screen
+     readers announce an inserted alert (a newly inserted role="status" often isn't). */}}
 {{define "game_body"}}
 <div id="game">
   {{with .Review}}
     {{if .Correct}}
-      <p class="flash ok">Correct!</p>
+      <p class="flash ok" role="alert">Correct!</p>
       <h2>{{.Question}}</h2>
       <p>Well done: <strong>{{.CorrectAnswer}}</strong> is right.</p>
     {{else}}
-      <p class="flash bad">Not quite.</p>
+      <p class="flash bad" role="alert">Not quite.</p>
       <h2>{{.Question}}</h2>
       <p>The correct answer is <strong>{{.CorrectAnswer}}</strong>.</p>
       <p>{{.Reason}}</p>
@@ -41,10 +43,10 @@
 {{define "upload_result"}}
 <div id="upload-result">
   {{if .Errors}}
-    <p class="flash bad">Nothing was saved. Fix these rows and upload again:</p>
+    <p class="flash bad" role="alert">Nothing was saved. Fix these rows and upload again:</p>
     <ul>{{range .Errors}}<li>{{if .Row}}Row {{.Row}}: {{end}}{{.Msg}}</li>{{end}}</ul>
   {{else if .Saved}}
-    <p class="flash ok">Questions uploaded.</p>
+    <p class="flash ok" role="alert">Questions uploaded.</p>
     <p><a href="/">Start a game</a></p>
   {{end}}
 </div>

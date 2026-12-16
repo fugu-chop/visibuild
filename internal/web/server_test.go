@@ -258,6 +258,35 @@ func TestQuestion_FirstAnswerHasFocus(t *testing.T) {
 	}
 }
 
+// The outcome is swapped in as new content; role="alert" makes screen readers
+// announce it on insertion (a freshly inserted role="status" often isn't).
+func TestOutcomes_AnnouncedToScreenReaders(t *testing.T) {
+	tests := []struct {
+		name string
+		req  func(t *testing.T) *http.Request
+		g    *fakeGames
+		u    fakeUploader
+		want string
+	}{
+		{"correct", func(*testing.T) *http.Request { return httptest.NewRequest(http.MethodGet, "/games/abc", nil) },
+			&fakeGames{game: game.Game{ID: "abc", Phase: game.Answered, LastCorrect: true, Current: sampleTurn()}},
+			fakeUploader{}, `<p class="flash ok" role="alert">Correct!</p>`},
+		{"wrong", func(*testing.T) *http.Request { return httptest.NewRequest(http.MethodGet, "/games/abc", nil) },
+			&fakeGames{game: game.Game{ID: "abc", Phase: game.Answered, Current: sampleTurn()}},
+			fakeUploader{}, `<p class="flash bad" role="alert">Not quite.</p>`},
+		{"upload saved", func(t *testing.T) *http.Request { return uploadReq(t, "x") },
+			&fakeGames{}, fakeUploader{}, `<p class="flash ok" role="alert">Questions uploaded.</p>`},
+		{"upload rejected", func(t *testing.T) *http.Request { return uploadReq(t, "x") },
+			&fakeGames{}, fakeUploader{err: &csvimport.ValidationError{Errors: []csvimport.RowError{{Row: 2, Msg: "bad"}}}},
+			`<p class="flash bad" role="alert">Nothing was saved.`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assertContains(t, do(newServer(tt.g, tt.u, nil), tt.req(t)), http.StatusOK, tt.want)
+		})
+	}
+}
+
 func TestNext_ShowsNextQuestion(t *testing.T) {
 	next := sampleTurn()
 	next.Seq = 8
