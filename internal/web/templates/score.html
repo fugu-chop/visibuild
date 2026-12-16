@@ -1,7 +1,7 @@
 {{define "content"}}
 <h1>Game over</h1>
 {{if .HasPercent}}
-  <p>You got <strong>{{printf "%.0f" .Percent}}%</strong> right ({{.Correct}} of {{.Answered}}).</p>
+  <p>You got <strong>{{.Percent}}%</strong> right ({{.Correct}} of {{.Answered}}).</p>
 {{else}}
   <p>No questions answered.</p>
 {{end}}

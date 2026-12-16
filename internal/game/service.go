@@ -60,13 +60,20 @@ type Score struct {
 	Answered int
 }
 
-// Percent returns the share answered correctly. ok is false when nothing was
-// answered, so the UI can say so instead of showing 0%.
-func (s Score) Percent() (pct float64, ok bool) {
+// Percent returns the whole-number share answered correctly. ok is false when
+// nothing was answered, so the UI can say so instead of showing 0%.
+//
+// It rounds normally, except that a partly-correct score stays within 1..99: plain
+// rounding would show 199/200 as 100% and 1/201 as 0%, which misreport the result.
+func (s Score) Percent() (pct int, ok bool) {
 	if s.Answered == 0 {
 		return 0, false
 	}
-	return float64(s.Correct) * 100 / float64(s.Answered), true
+	pct = (s.Correct*200 + s.Answered) / (s.Answered * 2) // integer round-half-up
+	if s.Correct > 0 && s.Correct < s.Answered {
+		pct = min(max(pct, 1), 99)
+	}
+	return pct, true
 }
 
 // Service holds the games in progress. They live in memory only: there is one user

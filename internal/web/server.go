@@ -132,7 +132,7 @@ type messageView struct {
 
 type scoreView struct {
 	HasPercent bool
-	Percent    float64
+	Percent    int
 	Correct    int
 	Answered   int
 }
