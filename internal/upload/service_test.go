@@ -23,7 +23,7 @@ func (f *fakeReplacer) ReplaceAll(_ context.Context, cs []card.NewCard) error {
 
 type fakeEnder struct{ called bool }
 
-func (f *fakeEnder) EndAll() { f.called = true }
+func (f *fakeEnder) EndCurrent() { f.called = true }
 
 const valid = "question,category,answer_1,answer_2,answer_3,answer_4,correct,reason\n" +
 	"What is 2+2?,Maths,3,4,5,22,2,Two plus two equals four.\n"

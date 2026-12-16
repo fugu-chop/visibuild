@@ -285,10 +285,33 @@ func TestScore_OnlyLatestKept(t *testing.T) {
 	}
 }
 
-func TestEndAll(t *testing.T) {
+// Only one game runs at a time: starting another (e.g. in a second tab) ends the first.
+func TestStart_EndsPreviousGame(t *testing.T) {
+	svc, _ := newService(mkCard(1, ""), mkCard(2, ""))
+	old, _ := svc.Start(ctx, "")
+	cur, _ := svc.Start(ctx, "")
+
+	if _, err := svc.Get(old.ID); !errors.Is(err, game.ErrGameEnded) {
+		t.Errorf("Get old err = %v, want ErrGameEnded", err)
+	}
+	if _, err := svc.Answer(ctx, old.ID, old.Current.Seq, correctID(old.Current.Card)); !errors.Is(err, game.ErrGameEnded) {
+		t.Errorf("Answer old err = %v, want ErrGameEnded", err)
+	}
+	if _, err := svc.Next(ctx, old.ID); !errors.Is(err, game.ErrGameEnded) {
+		t.Errorf("Next old err = %v, want ErrGameEnded", err)
+	}
+	if _, err := svc.Stop(old.ID); !errors.Is(err, game.ErrGameEnded) {
+		t.Errorf("Stop old err = %v, want ErrGameEnded", err)
+	}
+	if _, err := svc.Get(cur.ID); err != nil {
+		t.Errorf("Get current err = %v", err)
+	}
+}
+
+func TestEndCurrent(t *testing.T) {
 	svc, _ := newService(mkCard(1, ""), mkCard(2, ""))
 	g, _ := svc.Start(ctx, "")
-	svc.EndAll()
+	svc.EndCurrent()
 
 	if _, err := svc.Answer(ctx, g.ID, g.Current.Seq, correctID(g.Current.Card)); !errors.Is(err, game.ErrGameEnded) {
 		t.Errorf("Answer err = %v, want ErrGameEnded", err)

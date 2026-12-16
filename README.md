@@ -50,7 +50,7 @@ internal/
   card/              Card, Answer, NewCard types + NextWeight rule. No I/O.
   csvimport/         Parse(io.Reader) → []card.NewCard or *ValidationError
   store/             SQLite: ReplaceAll (one transaction), Cards, Categories, SetWeight
-  game/              Pick (weighted random) + Service (games in progress)
+  game/              Pick (weighted random) + Service (the one game in progress)
   upload/            Upload: parse → replace → end games
   web/               HTTP handlers, templates/, static/htmx.min.js
 ```
@@ -109,7 +109,7 @@ browser ── hx-confirm "replaces all existing questions" ── cancel → no
             │    DELETE cards (answers cascade) → INSERT cards + answers → COMMIT
             │    └─ any failure → ROLLBACK; old data and weights untouched;
             │         web logs it, returns 500; games keep running
-            └─ game.Service.EndAll()             only after COMMIT: every game's cards are gone
+            └─ game.Service.EndCurrent()          only after COMMIT: the game's cards are gone
   web ◄── nil ── renders "Questions uploaded" + link to start a game
 ```
 
@@ -117,12 +117,12 @@ The order matters. Games end only after the new data is saved, so a rejected or 
 
 ### Request flow: ending a game
 
-A game ends when the user stops it, or when a successful upload calls `EndAll`.
+A game ends when the user stops it, starts another game, or when a successful upload calls `EndCurrent`.
 
 ```
 browser ──POST /games/{id}/stop (plain form)──► web
   web ──► game.Service.Stop(id)
-            └─ delete games[id]; keep its Score as the last stopped score
+            └─ current = nil; keep its Score as the last stopped score
   web ──► 303 redirect to /games/{id}/score   (also when already stopped, e.g. old tab)
 
 browser ──GET /games/{id}/score──► web       refresh-safe: a GET, not a re-POST
@@ -134,17 +134,17 @@ browser ──GET /games/{id}/score──► web       refresh-safe: a GET, not 
             └─ ok=true                  → "67% (2 of 3)"
 
 later, any other request for that id (GET page, answer, Next):
-  game.Service → id not in map → ErrGameEnded
+  game.Service → id isn't the current game → ErrGameEnded
   web ──► "This game has ended" + link to start a new game
 ```
 
-Stopping, an upload and a server restart all leave the game out of the map, so one check handles all three. Weights were saved to SQLite as each question was answered, so nothing else needs saving when a game ends.
+Stopping, starting another game, an upload and a server restart all leave the ID not matching the current game, so one check handles all four. Weights were saved to SQLite as each question was answered, so nothing else needs saving when a game ends.
 
 ### Game states
 
 ```
 Start ─► AwaitingAnswer ──answer (right or wrong)──► Answered ──Next──► AwaitingAnswer (next card)
-Stop / new upload ─► removed (any request for it shows "game has ended")
+Stop / new game / new upload ─► no longer current (any request for it shows "game has ended")
 ```
 
 ## Design decisions
@@ -164,7 +164,7 @@ Stop / new upload ─► removed (any request for it shows "game has ended")
 **Uploads are all-or-nothing.**
 1. `csvimport.Parse` checks the whole file and collects *every* row error before anything is written.
 2. `store.ReplaceAll` deletes and inserts inside one transaction. If it fails, it rolls back and the old data stays.
-3. Only after a successful save does `upload` end games in progress. A failed upload leaves your game running.
+3. Only after a successful save does `upload` end the game in progress. A failed upload leaves your game running.
 
 **Errors are wrapped where they happen and logged once, in the handler.** Services return `fmt.Errorf("game.Answer id=%s seq=%d: %w", …)`. Handlers match the sentinel errors (`ErrNoCards`, `ErrGameEnded`, `ErrStaleTurn`, `ErrInvalidAnswer`) with `errors.Is` and map them to pages. Unexpected errors are logged with `slog`, which timestamps each line, along with the handler name and IDs. The browser gets a generic 500 with no internal details.
 
@@ -174,13 +174,12 @@ Stop / new upload ─► removed (any request for it shows "game has ended")
 
 | Decision | Benefit | Cost |
 |---|---|---|
-| Games kept in memory (a map in `game.Service`) | No schema or cleanup for short-lived state; the spec needs no history | A restart ends any game in progress. Card weights are in SQLite, so they survive. |
-| One `sync.Mutex` around all games | Simple and correct, and it also guards `rand.Rand`, which isn't goroutine-safe | Every request queues on the lock. Fine for one user. |
+| One game at a time, kept in memory (`game.Service.current`) | No schema or cleanup for short-lived state; the spec needs no history and has one user | A restart ends the game in progress (card weights are in SQLite, so they survive). Starting a game in a second tab ends the first; the old tab shows "This game has ended". |
+| One `sync.Mutex` around the game | Simple and correct, and it also guards `rand.Rand`, which isn't goroutine-safe | Every request queues on the lock. Fine for one user. |
 | `SetMaxOpenConns(1)` on SQLite | No "database is locked" errors; SQLite allows one writer anyway | No parallel reads. Irrelevant at this scale. |
 | Cards reloaded from the database before each pick | Always uses current weights | One query per question. Trivial for small decks. |
 | Game IDs from `crypto/rand.Text()`, not the injected `Random` | An old URL can't match a new game after a restart | IDs aren't reproducible in tests. Tests read the ID that `Start` returns, so this doesn't matter. |
 | Weight saved before the game state changes | If the save fails, nothing is counted and the user can resubmit | Two writes for one answer aren't atomic across memory and the database. Acceptable for one user. |
-| Two tabs on the same deck share card weights | Matches the spec: weights belong to cards, not games | A turn holds a copy of the card, so concurrent games can overwrite each other's weight change. |
 | No middleware (request IDs, access logs) | Less code; errors are still logged with context | Successful requests aren't logged. Add middleware if that's needed. |
 
 ## Known limitations

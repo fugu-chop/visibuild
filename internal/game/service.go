@@ -69,14 +69,16 @@ func (s Score) Percent() (pct int, ok bool) {
 	return pct, true
 }
 
-// Service keeps games in memory only: there is one user and no history is required.
+// Service keeps the game in memory only: there is one user and no history is
+// required. Only one game runs at a time, so starting another (say, in a second tab)
+// ends the first; requests still carry the game ID so the old tab sees it ended.
 type Service struct {
 	store CardStore
 	rnd   Random
 
-	// mu guards games, and rnd too: math/rand/v2's Rand is not safe for concurrent use.
-	mu    sync.Mutex
-	games map[string]*Game
+	// mu guards current, and rnd too: math/rand/v2's Rand is not safe for concurrent use.
+	mu      sync.Mutex
+	current *Game
 	// lastStopped keeps the most recent stopped game's score, so the score page can be
 	// a GET (refresh-safe) after Stop's POST. One user, so one score is enough.
 	lastStopped struct {
@@ -86,7 +88,15 @@ type Service struct {
 }
 
 func NewService(store CardStore, rnd Random) *Service {
-	return &Service{store: store, rnd: rnd, games: map[string]*Game{}}
+	return &Service{store: store, rnd: rnd}
+}
+
+// lookup returns the current game only if id names it. The caller must hold s.mu.
+func (s *Service) lookup(id string) (*Game, bool) {
+	if s.current == nil || s.current.ID != id {
+		return nil, false
+	}
+	return s.current, true
 }
 
 // Start treats an empty category as all categories.
@@ -101,7 +111,7 @@ func (s *Service) Start(ctx context.Context, category string) (Game, error) {
 	// The ID only has to be unique (so an old URL never matches a new game after a
 	// restart); it doesn't affect play, so it isn't drawn from the seeded rnd.
 	g := &Game{ID: rand.Text(), Category: category, Phase: AwaitingAnswer, Current: turn}
-	s.games[g.ID] = g
+	s.current = g
 	return *g, nil
 }
 
@@ -109,7 +119,7 @@ func (s *Service) Get(id string) (Game, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	g, ok := s.games[id]
+	g, ok := s.lookup(id)
 	if !ok {
 		return Game{}, fmt.Errorf("game.Get id=%s: %w", id, ErrGameEnded)
 	}
@@ -120,7 +130,7 @@ func (s *Service) Answer(ctx context.Context, id string, seq int, answerID int64
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	g, ok := s.games[id]
+	g, ok := s.lookup(id)
 	if !ok {
 		return Result{}, fmt.Errorf("game.Answer id=%s: %w", id, ErrGameEnded)
 	}
@@ -154,7 +164,7 @@ func (s *Service) Next(ctx context.Context, id string) (Turn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	g, ok := s.games[id]
+	g, ok := s.lookup(id)
 	if !ok {
 		return Turn{}, fmt.Errorf("game.Next id=%s: %w", id, ErrGameEnded)
 	}
@@ -173,11 +183,11 @@ func (s *Service) Stop(id string) (Score, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	g, ok := s.games[id]
+	g, ok := s.lookup(id)
 	if !ok {
 		return Score{}, fmt.Errorf("game.Stop id=%s: %w", id, ErrGameEnded)
 	}
-	delete(s.games, id)
+	s.current = nil
 	s.lastStopped.id, s.lastStopped.score = id, g.Score
 	return g.Score, nil
 }
@@ -194,11 +204,11 @@ func (s *Service) Score(id string) (Score, error) {
 	return s.lastStopped.score, nil
 }
 
-// EndAll exists for uploads: a new upload deletes the cards every game was using.
-func (s *Service) EndAll() {
+// EndCurrent exists for uploads: a new upload deletes the cards the game was using.
+func (s *Service) EndCurrent() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	clear(s.games)
+	s.current = nil
 }
 
 // nextTurn reloads cards every time so picks use fresh weights. The caller must hold s.mu.

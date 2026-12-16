@@ -14,7 +14,7 @@ type Replacer interface {
 }
 
 type GameEnder interface {
-	EndAll()
+	EndCurrent()
 }
 
 type Service struct {
@@ -37,6 +37,6 @@ func (s *Service) Upload(ctx context.Context, r io.Reader) error {
 	if err := s.store.ReplaceAll(ctx, cards); err != nil {
 		return fmt.Errorf("upload.Upload save %d cards: %w", len(cards), err)
 	}
-	s.games.EndAll()
+	s.games.EndCurrent()
 	return nil
 }
