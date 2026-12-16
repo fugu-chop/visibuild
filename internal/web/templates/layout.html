@@ -17,7 +17,7 @@
   </style>
 </head>
 <body>
-  <nav><a href="/">Play</a>{{if .ShowUploadNav}}<a href="/upload">Upload questions</a>{{end}}</nav>
+  {{if .ShowNav}}<nav><a href="/">Play</a>{{if .ShowUploadNav}}<a href="/upload">Upload questions</a>{{end}}</nav>{{end}}
   <main>{{template "content" .Content}}</main>
 </body>
 </html>{{end}}

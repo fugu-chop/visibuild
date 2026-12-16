@@ -114,6 +114,45 @@ func TestNav_ShowsUploadLinkOnOtherPages(t *testing.T) {
 	assertContains(t, rec, http.StatusOK, `<a href="/upload">Upload questions</a>`)
 }
 
+// While a game is in progress the nav is hidden; Stop is the way out.
+func TestNav_HiddenDuringGame(t *testing.T) {
+	tests := []struct {
+		name  string
+		phase game.Phase
+	}{
+		{"awaiting answer", game.AwaitingAnswer},
+		{"answered, waiting for Next", game.Answered},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			g := &fakeGames{game: game.Game{ID: "abc", Phase: tt.phase, Current: sampleTurn()}}
+			rec := do(newServer(g, fakeUploader{}, nil), httptest.NewRequest(http.MethodGet, "/games/abc", nil))
+			assertContains(t, rec, http.StatusOK, "<html", "Stop game")
+			if strings.Contains(rec.Body.String(), "<nav") {
+				t.Error("nav shown while game in progress")
+			}
+		})
+	}
+}
+
+func TestNav_ShownWhenNoGameInProgress(t *testing.T) {
+	tests := []struct {
+		name string
+		g    *fakeGames
+		req  *http.Request
+	}{
+		{"score page", &fakeGames{score: game.Score{Correct: 1, Answered: 1}}, form("/games/abc/stop", nil, false)},
+		{"ended game", &fakeGames{err: game.ErrGameEnded}, httptest.NewRequest(http.MethodGet, "/games/old", nil)},
+		{"upload page", &fakeGames{}, httptest.NewRequest(http.MethodGet, "/upload", nil)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := do(newServer(tt.g, fakeUploader{}, fakeCats{"Maths"}), tt.req)
+			assertContains(t, rec, http.StatusOK, "<nav>")
+		})
+	}
+}
+
 func TestStart_RedirectsToGame(t *testing.T) {
 	g := &fakeGames{game: game.Game{ID: "abc"}}
 	rec := do(newServer(g, fakeUploader{}, nil), form("/games", url.Values{"category": {"Maths"}}, false))
