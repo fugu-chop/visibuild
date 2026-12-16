@@ -1,0 +1,239 @@
+package web_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"visibuild/internal/card"
+	"visibuild/internal/csvimport"
+	"visibuild/internal/game"
+	"visibuild/internal/web"
+)
+
+// fakeGames returns canned values; each test sets only what it needs.
+type fakeGames struct {
+	game    game.Game
+	result  game.Result
+	turn    game.Turn
+	score   game.Score
+	err     error
+	gotSeq  int
+	gotAnsr int64
+}
+
+func (f *fakeGames) Start(context.Context, string) (game.Game, error) { return f.game, f.err }
+func (f *fakeGames) Get(string) (game.Game, error)                    { return f.game, f.err }
+func (f *fakeGames) Next(context.Context, string) (game.Turn, error)  { return f.turn, f.err }
+func (f *fakeGames) Stop(string) (game.Score, error)                  { return f.score, f.err }
+func (f *fakeGames) Answer(_ context.Context, _ string, seq int, ans int64) (game.Result, error) {
+	f.gotSeq, f.gotAnsr = seq, ans
+	return f.result, f.err
+}
+
+type fakeUploader struct{ err error }
+
+func (f fakeUploader) Upload(context.Context, io.Reader) error { return f.err }
+
+type fakeCats []string
+
+func (f fakeCats) Categories(context.Context) ([]string, error) { return f, nil }
+
+func newServer(g *fakeGames, u fakeUploader, cats fakeCats) http.Handler {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return web.NewServer(g, u, cats, log).Routes()
+}
+
+func do(h http.Handler, req *http.Request) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func form(target string, vals url.Values, htmx bool) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(vals.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if htmx {
+		req.Header.Set("HX-Request", "true")
+	}
+	return req
+}
+
+func assertContains(t *testing.T, rec *httptest.ResponseRecorder, wantCode int, wants ...string) {
+	t.Helper()
+	if rec.Code != wantCode {
+		t.Errorf("status = %d, want %d", rec.Code, wantCode)
+	}
+	for _, w := range wants {
+		if !strings.Contains(rec.Body.String(), w) {
+			t.Errorf("body missing %q:\n%s", w, rec.Body.String())
+		}
+	}
+}
+
+func sampleTurn() game.Turn {
+	c := card.Card{ID: 1, Question: "What is 2+2?", Category: "Maths", Reason: "Two plus two equals four."}
+	c.Answers = [4]card.Answer{{ID: 11, Text: "3"}, {ID: 12, Text: "4", Correct: true}, {ID: 13, Text: "5"}, {ID: 14, Text: "22"}}
+	return game.Turn{Seq: 7, Card: c, Answers: c.Answers[:]}
+}
+
+func TestHome_ListsCategoriesAndAll(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, fakeCats{"Geo", "Maths"}),
+		httptest.NewRequest(http.MethodGet, "/", nil))
+	assertContains(t, rec, http.StatusOK, "All categories", ">Geo<", ">Maths<")
+}
+
+func TestHome_NothingUploaded(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, nil), httptest.NewRequest(http.MethodGet, "/", nil))
+	assertContains(t, rec, http.StatusOK, "No questions", `href="/upload"`)
+}
+
+func TestStart_RedirectsToGame(t *testing.T) {
+	g := &fakeGames{game: game.Game{ID: "abc"}}
+	rec := do(newServer(g, fakeUploader{}, nil), form("/games", url.Values{"category": {"Maths"}}, false))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/games/abc" {
+		t.Errorf("got %d Location=%q, want 303 /games/abc", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+func TestStart_NoCards(t *testing.T) {
+	g := &fakeGames{err: game.ErrNoCards}
+	rec := do(newServer(g, fakeUploader{}, nil), form("/games", url.Values{"category": {"Geo"}}, false))
+	assertContains(t, rec, http.StatusOK, "No questions", `href="/upload"`)
+}
+
+func TestShowGame_Question(t *testing.T) {
+	g := &fakeGames{game: game.Game{ID: "abc", Current: sampleTurn()}}
+	rec := do(newServer(g, fakeUploader{}, nil), httptest.NewRequest(http.MethodGet, "/games/abc", nil))
+	assertContains(t, rec, http.StatusOK, "<html", "What is 2", `value="7"`, `value="12"`)
+}
+
+func TestShowGame_Ended(t *testing.T) {
+	g := &fakeGames{err: game.ErrGameEnded}
+	rec := do(newServer(g, fakeUploader{}, nil), httptest.NewRequest(http.MethodGet, "/games/old", nil))
+	assertContains(t, rec, http.StatusOK, "ended", `href="/"`)
+}
+
+func TestAnswer_CorrectShowsCongratsAndNextQuestion(t *testing.T) {
+	next := sampleTurn()
+	next.Seq = 8
+	g := &fakeGames{result: game.Result{Correct: true, Next: &next}}
+	rec := do(newServer(g, fakeUploader{}, nil),
+		form("/games/abc/answers", url.Values{"seq": {"7"}, "answer_id": {"12"}}, true))
+
+	assertContains(t, rec, http.StatusOK, "Correct!", `value="8"`)
+	if strings.Contains(rec.Body.String(), "<html") {
+		t.Error("htmx request got a full page, want partial")
+	}
+	if g.gotSeq != 7 || g.gotAnsr != 12 {
+		t.Errorf("Answer got seq=%d answer=%d, want 7, 12", g.gotSeq, g.gotAnsr)
+	}
+}
+
+func TestAnswer_WrongShowsAnswerReasonAndNext(t *testing.T) {
+	turn := sampleTurn()
+	g := &fakeGames{
+		game:   game.Game{ID: "abc", Phase: game.Reviewing, Current: turn},
+		result: game.Result{Correct: false, CorrectAnswer: turn.Card.Answers[1], Reason: turn.Card.Reason},
+	}
+	rec := do(newServer(g, fakeUploader{}, nil),
+		form("/games/abc/answers", url.Values{"seq": {"7"}, "answer_id": {"11"}}, true))
+	assertContains(t, rec, http.StatusOK, "<strong>4</strong>", "Two plus two equals four.", "/games/abc/next")
+}
+
+func TestAnswer_StaleRerendersCurrentState(t *testing.T) {
+	// A double-click or old tab: show what is on screen now instead of an error.
+	g := &staleOnce{fakeGames: &fakeGames{game: game.Game{ID: "abc", Current: sampleTurn()}}}
+	h := web.NewServer(g, fakeUploader{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil))).Routes()
+
+	rec := do(h, form("/games/abc/answers", url.Values{"seq": {"3"}, "answer_id": {"12"}}, true))
+	assertContains(t, rec, http.StatusOK, "What is 2", `value="7"`)
+}
+
+// staleOnce fails Answer with ErrStaleTurn but lets Get succeed.
+type staleOnce struct{ *fakeGames }
+
+func (s *staleOnce) Answer(context.Context, string, int, int64) (game.Result, error) {
+	return game.Result{}, game.ErrStaleTurn
+}
+
+func TestAnswer_BadInput(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, nil),
+		form("/games/abc/answers", url.Values{"seq": {"x"}, "answer_id": {"12"}}, true))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", rec.Code)
+	}
+}
+
+func TestAnswer_UnexpectedErrorIs500(t *testing.T) {
+	g := &fakeGames{err: errors.New("disk full")}
+	rec := do(newServer(g, fakeUploader{}, nil),
+		form("/games/abc/answers", url.Values{"seq": {"7"}, "answer_id": {"12"}}, true))
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "disk full") {
+		t.Errorf("status = %d body = %q; want 500 without internal detail", rec.Code, rec.Body.String())
+	}
+}
+
+func TestStop(t *testing.T) {
+	tests := []struct {
+		name  string
+		score game.Score
+		want  string
+	}{
+		{"percentage", game.Score{Correct: 2, Answered: 3}, "67%"},
+		{"nothing answered", game.Score{}, "No questions answered"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := do(newServer(&fakeGames{score: tt.score}, fakeUploader{}, nil), form("/games/abc/stop", nil, false))
+			assertContains(t, rec, http.StatusOK, tt.want)
+		})
+	}
+}
+
+func uploadReq(t *testing.T, body string) *http.Request {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("file", "q.csv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write([]byte(body))
+	_ = mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/upload", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("HX-Request", "true")
+	return req
+}
+
+func TestUpload_ListsEveryError(t *testing.T) {
+	u := fakeUploader{err: &csvimport.ValidationError{Errors: []csvimport.RowError{
+		{Row: 3, Msg: "correct must be 1 to 4"}, {Row: 5, Msg: "empty field(s): question"},
+	}}}
+	rec := do(newServer(&fakeGames{}, u, nil), uploadReq(t, "anything"))
+	assertContains(t, rec, http.StatusOK, "Nothing was saved", "Row 3: correct must be 1 to 4", "Row 5: empty field(s): question")
+}
+
+func TestUpload_Success(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, nil), uploadReq(t, "anything"))
+	assertContains(t, rec, http.StatusOK, "Questions uploaded", `href="/"`)
+}
+
+func TestUpload_MissingFile(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, nil), form("/upload", nil, true))
+	assertContains(t, rec, http.StatusOK, "Choose a CSV file")
+}
+
+func TestStaticHtmx(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, nil), httptest.NewRequest(http.MethodGet, "/static/htmx.min.js", nil))
+	assertContains(t, rec, http.StatusOK, "htmx")
+}

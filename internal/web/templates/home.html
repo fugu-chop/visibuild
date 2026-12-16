@@ -1,0 +1,12 @@
+{{define "content"}}
+<h1>Flashcards</h1>
+<form action="/games" method="post">
+  <label>Category
+    <select name="category">
+      <option value="">All categories</option>
+      {{range .Categories}}<option value="{{.}}">{{.}}</option>{{end}}
+    </select>
+  </label>
+  <button type="submit">Start game</button>
+</form>
+{{end}}

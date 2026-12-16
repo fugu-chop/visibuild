@@ -1,0 +1,23 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flashcards</title>
+  <script src="/static/htmx.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    nav a { margin-right: 1rem; }
+    .answers { display: grid; gap: .5rem; margin: 1rem 0; }
+    .answers button { text-align: left; padding: .75rem; font-size: 1rem; cursor: pointer; }
+    .flash { padding: .5rem .75rem; border-radius: .25rem; }
+    .ok  { background: #e6f4ea; color: #1e6b34; }
+    .bad { background: #fdecea; color: #8a1c13; }
+    .meta { color: #666; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">Play</a><a href="/upload">Upload questions</a></nav>
+  <main>{{template "content" .}}</main>
+</body>
+</html>{{end}}

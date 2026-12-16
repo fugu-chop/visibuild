@@ -1,0 +1,286 @@
+// Package web serves the HTML UI. Pages are server-rendered; htmx swaps the game
+// panel in place, so the server returns only the panel for htmx requests.
+package web
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"errors"
+	"html/template"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"visibuild/internal/csvimport"
+	"visibuild/internal/game"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+// maxUploadBytes caps an upload's size so a huge file can't exhaust memory.
+const maxUploadBytes = 10 << 20
+
+// GameService is the part of *game.Service the handlers use.
+type GameService interface {
+	Start(ctx context.Context, category string) (game.Game, error)
+	Get(id string) (game.Game, error)
+	Answer(ctx context.Context, id string, seq int, answerID int64) (game.Result, error)
+	Next(ctx context.Context, id string) (game.Turn, error)
+	Stop(id string) (game.Score, error)
+}
+
+type Uploader interface {
+	Upload(ctx context.Context, r io.Reader) error
+}
+
+type CategoryLister interface {
+	Categories(ctx context.Context) ([]string, error)
+}
+
+type Server struct {
+	games   GameService
+	uploads Uploader
+	cats    CategoryLister
+	log     *slog.Logger
+	pages   map[string]*template.Template
+}
+
+func NewServer(games GameService, uploads Uploader, cats CategoryLister, log *slog.Logger) *Server {
+	return &Server{games: games, uploads: uploads, cats: cats, log: log, pages: parsePages()}
+}
+
+// parsePages builds one template set per page. Every page defines "content", so each
+// needs its own set; the layout and partials are shared.
+func parsePages() map[string]*template.Template {
+	pages := map[string]*template.Template{}
+	for _, p := range []string{"home", "game", "message", "score", "upload"} {
+		pages[p] = template.Must(template.ParseFS(templateFS,
+			"templates/layout.html", "templates/partials.html", "templates/"+p+".html"))
+	}
+	return pages
+}
+
+func (s *Server) Routes() http.Handler {
+	static, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		panic(err) // the embedded folder is fixed at build time, so this can't fail
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.HandleFunc("GET /{$}", s.home)
+	mux.HandleFunc("POST /games", s.startGame)
+	mux.HandleFunc("GET /games/{id}", s.showGame)
+	mux.HandleFunc("POST /games/{id}/answers", s.answer)
+	mux.HandleFunc("POST /games/{id}/next", s.next)
+	mux.HandleFunc("POST /games/{id}/stop", s.stop)
+	mux.HandleFunc("GET /upload", s.uploadForm)
+	mux.HandleFunc("POST /upload", s.upload)
+	return mux
+}
+
+// View models.
+
+type gameView struct {
+	GameID string
+	Flash  string
+	Turn   *game.Turn
+	Review *reviewView
+}
+
+type reviewView struct {
+	Question      string
+	CorrectAnswer string
+	Reason        string
+}
+
+type messageView struct {
+	Text     string
+	LinkURL  string
+	LinkText string
+}
+
+type scoreView struct {
+	HasPercent bool
+	Percent    float64
+	Correct    int
+	Answered   int
+}
+
+type uploadView struct {
+	Errors []csvimport.RowError
+	Saved  bool
+}
+
+var (
+	msgEnded   = messageView{"This game has ended.", "/", "Start a new game"}
+	msgNoCards = messageView{"No questions to play. Upload a question file first.", "/upload", "Upload questions"}
+)
+
+// Handlers.
+
+func (s *Server) home(w http.ResponseWriter, r *http.Request) {
+	cats, err := s.cats.Categories(r.Context())
+	if err != nil {
+		s.fail(w, "home", err)
+		return
+	}
+	if len(cats) == 0 {
+		s.render(w, r, "message", "message_body", msgNoCards)
+		return
+	}
+	s.render(w, r, "home", "", struct{ Categories []string }{cats})
+}
+
+func (s *Server) startGame(w http.ResponseWriter, r *http.Request) {
+	category := r.PostFormValue("category")
+	g, err := s.games.Start(r.Context(), category)
+	switch {
+	case errors.Is(err, game.ErrNoCards):
+		s.render(w, r, "message", "message_body", msgNoCards)
+	case err != nil:
+		s.fail(w, "startGame", err, "category", category)
+	default:
+		http.Redirect(w, r, "/games/"+g.ID, http.StatusSeeOther)
+	}
+}
+
+func (s *Server) showGame(w http.ResponseWriter, r *http.Request) {
+	s.renderCurrent(w, r, r.PathValue("id"))
+}
+
+func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	seq, err1 := strconv.Atoi(r.PostFormValue("seq"))
+	answerID, err2 := strconv.ParseInt(r.PostFormValue("answer_id"), 10, 64)
+	if err := errors.Join(err1, err2); err != nil {
+		http.Error(w, "seq and answer_id must be numbers", http.StatusBadRequest)
+		return
+	}
+
+	res, err := s.games.Answer(r.Context(), id, seq, answerID)
+	switch {
+	case errors.Is(err, game.ErrGameEnded):
+		s.render(w, r, "message", "message_body", msgEnded)
+	case errors.Is(err, game.ErrStaleTurn):
+		// Double-click or an old tab: nothing changed, so show what is current.
+		s.renderCurrent(w, r, id)
+	case errors.Is(err, game.ErrInvalidAnswer):
+		http.Error(w, "that answer is not part of this question", http.StatusBadRequest)
+	case err != nil:
+		s.fail(w, "answer", err, "game_id", id, "seq", seq, "answer_id", answerID)
+	case res.Correct:
+		s.render(w, r, "game", "game_body", gameView{GameID: id, Flash: "Correct!", Turn: res.Next})
+	default:
+		g, err := s.games.Get(id)
+		if err != nil {
+			s.fail(w, "answer", err, "game_id", id)
+			return
+		}
+		s.render(w, r, "game", "game_body", gameView{GameID: id, Review: &reviewView{
+			Question: g.Current.Card.Question, CorrectAnswer: res.CorrectAnswer.Text, Reason: res.Reason,
+		}})
+	}
+}
+
+func (s *Server) next(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	turn, err := s.games.Next(r.Context(), id)
+	switch {
+	case errors.Is(err, game.ErrGameEnded):
+		s.render(w, r, "message", "message_body", msgEnded)
+	case errors.Is(err, game.ErrStaleTurn):
+		s.renderCurrent(w, r, id)
+	case err != nil:
+		s.fail(w, "next", err, "game_id", id)
+	default:
+		s.render(w, r, "game", "game_body", gameView{GameID: id, Turn: &turn})
+	}
+}
+
+func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	score, err := s.games.Stop(id)
+	switch {
+	case errors.Is(err, game.ErrGameEnded):
+		s.render(w, r, "message", "message_body", msgEnded)
+	case err != nil:
+		s.fail(w, "stop", err, "game_id", id)
+	default:
+		pct, ok := score.Percent()
+		s.render(w, r, "score", "", scoreView{HasPercent: ok, Percent: pct, Correct: score.Correct, Answered: score.Answered})
+	}
+}
+
+func (s *Server) uploadForm(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, "upload", "upload_result", uploadView{})
+}
+
+func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		s.render(w, r, "upload", "upload_result", uploadView{Errors: []csvimport.RowError{{Msg: "Choose a CSV file (max 10 MB)."}}})
+		return
+	}
+	defer func() { _ = file.Close() }()
+
+	var ve *csvimport.ValidationError
+	switch err := s.uploads.Upload(r.Context(), file); {
+	case errors.As(err, &ve):
+		s.render(w, r, "upload", "upload_result", uploadView{Errors: ve.Errors})
+	case err != nil:
+		s.fail(w, "upload", err)
+	default:
+		s.render(w, r, "upload", "upload_result", uploadView{Saved: true})
+	}
+}
+
+// Helpers.
+
+// renderCurrent shows a game as it stands: the question, or the review after a wrong answer.
+func (s *Server) renderCurrent(w http.ResponseWriter, r *http.Request, id string) {
+	g, err := s.games.Get(id)
+	switch {
+	case errors.Is(err, game.ErrGameEnded):
+		s.render(w, r, "message", "message_body", msgEnded)
+	case err != nil:
+		s.fail(w, "renderCurrent", err, "game_id", id)
+	case g.Phase == game.Reviewing:
+		c := g.Current.Card
+		s.render(w, r, "game", "game_body", gameView{GameID: id, Review: &reviewView{
+			Question: c.Question, CorrectAnswer: c.CorrectAnswer().Text, Reason: c.Reason,
+		}})
+	default:
+		s.render(w, r, "game", "game_body", gameView{GameID: id, Turn: &g.Current})
+	}
+}
+
+// render writes the partial alone for htmx requests (it swaps in place), otherwise
+// the full page. Output is buffered so a template error can't send half a page.
+func (s *Server) render(w http.ResponseWriter, r *http.Request, page, partial string, data any) {
+	name := "layout"
+	if partial != "" && r.Header.Get("HX-Request") == "true" {
+		name = partial
+	}
+	var buf bytes.Buffer
+	if err := s.pages[page].ExecuteTemplate(&buf, name, data); err != nil {
+		s.fail(w, "render", err, "page", page, "template", name)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = buf.WriteTo(w)
+}
+
+// fail logs an unexpected error with context and sends a generic 500; internal
+// details stay in the log, not the browser.
+func (s *Server) fail(w http.ResponseWriter, handler string, err error, attrs ...any) {
+	s.log.Error("request failed", append([]any{"handler", handler, "err", err}, attrs...)...)
+	http.Error(w, "Something went wrong. Please try again.", http.StatusInternalServerError)
+}

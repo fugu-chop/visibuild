@@ -1,0 +1,45 @@
+{{/* Everything a game screen can show. Rendered alone for htmx, inside the layout otherwise. */}}
+{{define "game_body"}}
+<div id="game">
+  {{if .Flash}}<p class="flash ok">{{.Flash}}</p>{{end}}
+  {{with .Review}}
+    <p class="flash bad">Not quite.</p>
+    <h2>{{.Question}}</h2>
+    <p>The correct answer is <strong>{{.CorrectAnswer}}</strong>.</p>
+    <p>{{.Reason}}</p>
+    <button hx-post="/games/{{$.GameID}}/next" hx-target="#game" hx-swap="outerHTML" autofocus>Next</button>
+  {{else}}
+    {{with .Turn}}
+    <p class="meta">{{.Card.Category}}</p>
+    <h2>{{.Card.Question}}</h2>
+    <form hx-post="/games/{{$.GameID}}/answers" hx-target="#game" hx-swap="outerHTML"
+          action="/games/{{$.GameID}}/answers" method="post">
+      <input type="hidden" name="seq" value="{{.Seq}}">
+      <div class="answers">
+        {{range .Answers}}<button type="submit" name="answer_id" value="{{.ID}}">{{.Text}}</button>{{end}}
+      </div>
+    </form>
+    {{end}}
+  {{end}}
+  <form action="/games/{{.GameID}}/stop" method="post"><button type="submit">Stop game</button></form>
+</div>
+{{end}}
+
+{{define "message_body"}}
+<div id="game">
+  <p>{{.Text}}</p>
+  {{if .LinkURL}}<p><a href="{{.LinkURL}}">{{.LinkText}}</a></p>{{end}}
+</div>
+{{end}}
+
+{{define "upload_result"}}
+<div id="upload-result">
+  {{if .Errors}}
+    <p class="flash bad">Nothing was saved. Fix these rows and upload again:</p>
+    <ul>{{range .Errors}}<li>{{if .Row}}Row {{.Row}}: {{end}}{{.Msg}}</li>{{end}}</ul>
+  {{else if .Saved}}
+    <p class="flash ok">Questions uploaded.</p>
+    <p><a href="/">Start a game</a></p>
+  {{end}}
+</div>
+{{end}}

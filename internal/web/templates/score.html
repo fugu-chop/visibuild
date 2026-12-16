@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1>Game over</h1>
+{{if .HasPercent}}
+  <p>You got <strong>{{printf "%.0f" .Percent}}%</strong> right ({{.Correct}} of {{.Answered}}).</p>
+{{else}}
+  <p>No questions answered.</p>
+{{end}}
+<p><a href="/">Start a new game</a></p>
+{{end}}
