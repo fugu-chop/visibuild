@@ -1,4 +1,3 @@
-// Package store persists cards in SQLite.
 package store
 
 import (
@@ -29,12 +28,10 @@ CREATE TABLE IF NOT EXISTS answers (
 	correct  INTEGER NOT NULL
 );`
 
-// SQLite is the card store.
 type SQLite struct {
 	db *sql.DB
 }
 
-// Open connects to the database file at path and creates the schema if needed.
 func Open(ctx context.Context, path string) (*SQLite, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)")
 	if err != nil {
@@ -53,8 +50,7 @@ func Open(ctx context.Context, path string) (*SQLite, error) {
 
 func (s *SQLite) Close() error { return s.db.Close() }
 
-// ReplaceAll deletes every card and inserts cards in one transaction. If anything
-// fails the transaction rolls back and the existing cards stay as they were.
+// ReplaceAll uses one transaction so a failure leaves the existing cards untouched.
 func (s *SQLite) ReplaceAll(ctx context.Context, cards []card.NewCard) (err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -66,7 +62,7 @@ func (s *SQLite) ReplaceAll(ctx context.Context, cards []card.NewCard) (err erro
 		}
 	}()
 
-	// answers go with their cards via ON DELETE CASCADE.
+	// Only cards: answers go with them via ON DELETE CASCADE.
 	if _, err = tx.ExecContext(ctx, `DELETE FROM cards`); err != nil {
 		return fmt.Errorf("store.ReplaceAll delete: %w", err)
 	}
@@ -113,7 +109,6 @@ func rollback(tx *sql.Tx) error {
 	return nil
 }
 
-// Categories returns the distinct category names, sorted.
 func (s *SQLite) Categories(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT category FROM cards ORDER BY category`)
 	if err != nil {
@@ -135,7 +130,7 @@ func (s *SQLite) Categories(ctx context.Context) ([]string, error) {
 	return cats, nil
 }
 
-// Cards returns the cards in category with their answers. An empty category means all.
+// Cards treats an empty category as all categories.
 func (s *SQLite) Cards(ctx context.Context, category string) ([]card.Card, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT c.id, c.question, c.category, c.reason, c.weight, a.id, a.position, a.text, a.correct
@@ -147,7 +142,7 @@ func (s *SQLite) Cards(ctx context.Context, category string) ([]card.Card, error
 	}
 	defer func() { _ = rows.Close() }()
 
-	// One row per answer: start a new card whenever the card id changes.
+	// The join returns one row per answer, so a new card starts when the id changes.
 	var cards []card.Card
 	for rows.Next() {
 		var (
@@ -173,8 +168,7 @@ func (s *SQLite) Cards(ctx context.Context, category string) ([]card.Card, error
 	return cards, nil
 }
 
-// SetWeight stores a card's weight. The game computes the value with card.NextWeight;
-// the CHECK constraint is a backstop.
+// SetWeight takes the value from card.NextWeight; the CHECK constraint is only a backstop.
 func (s *SQLite) SetWeight(ctx context.Context, cardID int64, weight int) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE cards SET weight = ? WHERE id = ?`, weight, cardID)
 	if err != nil {

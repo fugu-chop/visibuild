@@ -1,19 +1,17 @@
-// Package game runs flashcard games: picking questions, checking answers and
-// adjusting card weights.
 package game
 
 import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"math"
 	"slices"
 	"sync"
 
 	"visibuild/internal/card"
 )
 
-// CardStore is what the game needs from persistence. Defined here, by the consumer,
-// so tests can pass a fake.
+// CardStore is defined here, by its consumer, so tests can pass a fake.
 type CardStore interface {
 	Cards(ctx context.Context, category string) ([]card.Card, error)
 	SetWeight(ctx context.Context, cardID int64, weight int) error
@@ -23,32 +21,29 @@ type Phase int
 
 const (
 	AwaitingAnswer Phase = iota
-	Answered             // showing the outcome until the user picks Next, right or wrong
+	Answered
 )
 
-// Turn is one showing of a question.
 type Turn struct {
 	// Seq goes up on every showing. Answers must quote it, so a stale or repeated
 	// submit is rejected even when a one-card deck shows the same card again.
 	Seq     int
 	Card    card.Card
-	Answers []card.Answer // shuffled once per showing
+	Answers []card.Answer
 }
 
-// Game is a snapshot of a game's state. Service returns copies, so callers can read
-// it without holding the lock.
+// Service returns copies of Game, so callers can read one without holding the lock.
 type Game struct {
 	ID       string
 	Category string
 	Phase    Phase
 	Current  Turn
 	Score    Score
-	// LastCorrect is the outcome of answering Current. Meaningful only when Phase is
-	// Answered; kept here so a page reload shows the same outcome screen.
+	// LastCorrect is kept so a page reload shows the same outcome screen. It is
+	// meaningful only when Phase is Answered.
 	LastCorrect bool
 }
 
-// Result is the outcome of answering.
 type Result struct {
 	Correct       bool
 	CorrectAnswer card.Answer
@@ -60,24 +55,21 @@ type Score struct {
 	Answered int
 }
 
-// Percent returns the whole-number share answered correctly. ok is false when
-// nothing was answered, so the UI can say so instead of showing 0%.
-//
-// It rounds normally, except that a partly-correct score stays within 1..99: plain
-// rounding would show 199/200 as 100% and 1/201 as 0%, which misreport the result.
+// Percent's ok is false when nothing was answered, so the UI can say so instead of
+// showing 0%. A partly-correct score stays within 1..99: plain rounding would show
+// 199/200 as 100% and 1/201 as 0%, which misreport the result.
 func (s Score) Percent() (pct int, ok bool) {
 	if s.Answered == 0 {
 		return 0, false
 	}
-	pct = (s.Correct*200 + s.Answered) / (s.Answered * 2) // integer round-half-up
+	pct = int(math.Round(float64(s.Correct) * 100 / float64(s.Answered)))
 	if s.Correct > 0 && s.Correct < s.Answered {
 		pct = min(max(pct, 1), 99)
 	}
 	return pct, true
 }
 
-// Service holds the games in progress. They live in memory only: there is one user
-// and no history is required. An ended game is removed from the map.
+// Service keeps games in memory only: there is one user and no history is required.
 type Service struct {
 	store CardStore
 	rnd   Random
@@ -97,7 +89,7 @@ func NewService(store CardStore, rnd Random) *Service {
 	return &Service{store: store, rnd: rnd, games: map[string]*Game{}}
 }
 
-// Start begins a game in category ("" means all categories).
+// Start treats an empty category as all categories.
 func (s *Service) Start(ctx context.Context, category string) (Game, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -124,8 +116,6 @@ func (s *Service) Get(id string) (Game, error) {
 	return *g, nil
 }
 
-// Answer records the answer to the question on screen. seq must match the current
-// turn, and each turn can be answered once.
 func (s *Service) Answer(ctx context.Context, id string, seq int, answerID int64) (Result, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -160,7 +150,6 @@ func (s *Service) Answer(ctx context.Context, id string, seq int, answerID int64
 	return Result{Correct: chosen.Correct, CorrectAnswer: cur.Card.CorrectAnswer(), Reason: cur.Card.Reason}, nil
 }
 
-// Next moves on to a new question once the current one has been answered.
 func (s *Service) Next(ctx context.Context, id string) (Turn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -180,7 +169,6 @@ func (s *Service) Next(ctx context.Context, id string) (Turn, error) {
 	return next, nil
 }
 
-// Stop ends the game and returns its score.
 func (s *Service) Stop(id string) (Score, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -194,8 +182,8 @@ func (s *Service) Stop(id string) (Score, error) {
 	return g.Score, nil
 }
 
-// Score returns the final score of the most recently stopped game. Any other ID,
-// including a game still running, gives ErrGameEnded.
+// Score only knows the most recently stopped game; any other ID, including a game
+// still running, gives ErrGameEnded.
 func (s *Service) Score(id string) (Score, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -206,15 +194,14 @@ func (s *Service) Score(id string) (Score, error) {
 	return s.lastStopped.score, nil
 }
 
-// EndAll ends every game. A new upload calls it, because the games' cards no longer exist.
+// EndAll exists for uploads: a new upload deletes the cards every game was using.
 func (s *Service) EndAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.games)
 }
 
-// nextTurn reloads cards (for fresh weights), picks one and shuffles its answers.
-// The caller must hold s.mu.
+// nextTurn reloads cards every time so picks use fresh weights. The caller must hold s.mu.
 func (s *Service) nextTurn(ctx context.Context, category string, lastID int64, lastSeq int) (Turn, error) {
 	cards, err := s.store.Cards(ctx, category)
 	if err != nil {

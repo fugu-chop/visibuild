@@ -9,7 +9,6 @@ import (
 	"visibuild/internal/game"
 )
 
-// fakeStore is an in-memory game.CardStore.
 type fakeStore struct {
 	cards     []card.Card
 	weightErr error
@@ -46,7 +45,7 @@ func (f *fakeStore) weight(id int64) int {
 	return -1
 }
 
-// mkCard builds a card whose answer IDs are id*10+1..4, with answer 2 correct.
+// mkCard makes answer 2 correct, so wrongID can rely on answer 1 being wrong.
 func mkCard(id int64, category string) card.Card {
 	c := card.Card{ID: id, Category: category, Question: "Q", Reason: "R", Weight: 1}
 	for i := range c.Answers {
@@ -137,7 +136,6 @@ func TestAnswer_WrongWaitsForNext(t *testing.T) {
 	}
 }
 
-// assertAnswered checks the game is waiting for Next with turn still current.
 func assertAnswered(t *testing.T, svc *game.Service, id string, turn game.Turn, wantCorrect bool) {
 	t.Helper()
 	g, err := svc.Get(id)
@@ -220,9 +218,9 @@ func TestStop_Score(t *testing.T) {
 	svc, _ := newService(mkCard(1, ""), mkCard(2, ""))
 	g, _ := svc.Start(ctx, "")
 
-	_, _ = svc.Answer(ctx, g.ID, g.Current.Seq, correctID(g.Current.Card)) // right
+	_, _ = svc.Answer(ctx, g.ID, g.Current.Seq, correctID(g.Current.Card))
 	next, _ := svc.Next(ctx, g.ID)
-	_, _ = svc.Answer(ctx, g.ID, next.Seq, wrongID(next.Card)) // wrong
+	_, _ = svc.Answer(ctx, g.ID, next.Seq, wrongID(next.Card))
 
 	score, err := svc.Stop(g.ID)
 	if err != nil {

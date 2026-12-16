@@ -13,13 +13,13 @@ func TestScorePercent(t *testing.T) {
 		correct, answered int
 		want              int
 	}{
-		{2, 3, 67},      // ordinary rounding
-		{1, 3, 33},      //
-		{1, 2, 50},      //
-		{200, 200, 100}, // all right
-		{0, 5, 0},       // none right
-		{199, 200, 99},  // would round to 100
-		{1, 201, 1},     // would round to 0
+		{2, 3, 67},
+		{1, 3, 33},
+		{1, 2, 50},
+		{200, 200, 100},
+		{0, 5, 0},
+		{199, 200, 99}, // would round to 100
+		{1, 201, 1},    // would round to 0
 	}
 	for _, tt := range tests {
 		got, ok := game.Score{Correct: tt.correct, Answered: tt.answered}.Percent()

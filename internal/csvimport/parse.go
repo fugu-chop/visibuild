@@ -1,5 +1,5 @@
-// Package csvimport parses and validates an uploaded question file. It checks the
-// whole file and reports every problem, so the caller can save all-or-nothing.
+// Package csvimport checks the whole file and reports every problem, so the caller
+// can save all-or-nothing.
 package csvimport
 
 import (
@@ -18,14 +18,14 @@ var expectedHeader = []string{
 	"question", "category", "answer_1", "answer_2", "answer_3", "answer_4", "correct", "reason",
 }
 
-// RowError is one problem in the file. Row uses spreadsheet numbering: the header is
+// RowError.Row uses spreadsheet numbering, to match what the user sees: the header is
 // row 1, the first question row 2. Row 0 means the problem is with the file as a whole.
 type RowError struct {
 	Row int
 	Msg string
 }
 
-// ValidationError carries every problem found, so the UI can list them all at once.
+// ValidationError carries every problem, so the UI can list them all at once.
 type ValidationError struct {
 	Errors []RowError
 }
@@ -34,8 +34,6 @@ func (e *ValidationError) Error() string {
 	return fmt.Sprintf("csv has %d invalid row(s)", len(e.Errors))
 }
 
-// Parse reads a whole CSV file. It returns the cards, or a *ValidationError listing
-// every failing row and no cards.
 func Parse(r io.Reader) ([]card.NewCard, error) {
 	cr := csv.NewReader(r)
 	// Let wrong field counts through so they become row errors instead of aborting the read.
@@ -49,9 +47,9 @@ func Parse(r io.Reader) ([]card.NewCard, error) {
 	}
 
 	var (
-		cards []card.NewCard
-		errs  []RowError
-		seen  = map[[2]string]int{} // (category, question) -> first row
+		cards    []card.NewCard
+		errs     []RowError
+		firstRow = map[[2]string]int{}
 	)
 	for row := 2; ; row++ {
 		rec, err := cr.Read()
@@ -70,12 +68,12 @@ func Parse(r io.Reader) ([]card.NewCard, error) {
 			continue
 		}
 		key := [2]string{c.Category, c.Question}
-		if first, dup := seen[key]; dup {
+		if first, dup := firstRow[key]; dup {
 			errs = append(errs, RowError{Row: row, Msg: fmt.Sprintf(
 				"duplicate question %q in category %q (first on row %d)", c.Question, c.Category, first)})
 			continue
 		}
-		seen[key] = row
+		firstRow[key] = row
 		cards = append(cards, c)
 	}
 
@@ -88,8 +86,8 @@ func Parse(r io.Reader) ([]card.NewCard, error) {
 	return cards, nil
 }
 
-// parseRow validates one already-trimmed record. It returns a message instead of an
-// error because every failure here is user input, not a program fault.
+// parseRow expects trimmed fields. It returns a message, not an error, because every
+// failure here is user input, not a program fault.
 func parseRow(rec []string) (card.NewCard, string) {
 	if len(rec) != len(expectedHeader) {
 		return card.NewCard{}, fmt.Sprintf("expected %d fields, got %d", len(expectedHeader), len(rec))

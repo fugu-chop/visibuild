@@ -19,7 +19,6 @@ import (
 	"visibuild/internal/web"
 )
 
-// fakeGames returns canned values; each test sets only what it needs.
 type fakeGames struct {
 	game    game.Game
 	result  game.Result
@@ -312,7 +311,8 @@ func TestAnswer_StaleRerendersCurrentState(t *testing.T) {
 	assertContains(t, rec, http.StatusOK, "What is 2", `value="7"`)
 }
 
-// staleOnce fails Answer with ErrStaleTurn but lets Get succeed.
+// staleOnce exists because fakeGames returns one error from every method; this case
+// needs Answer to fail while Get succeeds.
 type staleOnce struct{ *fakeGames }
 
 func (s *staleOnce) Answer(context.Context, string, int, int64) (game.Result, error) {
@@ -395,7 +395,6 @@ func TestErrors_NonHtmxIsPlainText(t *testing.T) {
 	}
 }
 
-// The layout must provide the #error region and tell htmx to swap error responses.
 func TestLayout_HasErrorRegionAndHtmxConfig(t *testing.T) {
 	rec := do(newServer(&fakeGames{}, fakeUploader{}, fakeCats{"Maths"}), httptest.NewRequest(http.MethodGet, "/", nil))
 	assertContains(t, rec, http.StatusOK,

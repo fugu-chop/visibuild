@@ -43,7 +43,6 @@ func TestReplaceAll_StoresCardsWithAnswersAndDefaultWeight(t *testing.T) {
 	if c.Question != "Q1" || c.Category != "Maths" || c.Reason != "because" || c.Weight != card.MinWeight {
 		t.Errorf("card = %+v", c)
 	}
-	// Answers come back in file order with the right one flagged.
 	for i, a := range c.Answers {
 		if a.Text != []string{"a", "b", "c", "d"}[i] || a.Correct != (i == 2) || a.ID == 0 {
 			t.Errorf("answer %d = %+v", i, a)

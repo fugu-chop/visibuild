@@ -1,5 +1,5 @@
-// Package web serves the HTML UI. Pages are server-rendered; htmx swaps the game
-// panel in place, so the server returns only the panel for htmx requests.
+// Package web returns only the changed panel to htmx requests, because htmx swaps
+// it in place; other requests get the full page.
 package web
 
 import (
@@ -27,7 +27,7 @@ var staticFS embed.FS
 // maxUploadBytes caps an upload's size so a huge file can't exhaust memory.
 const maxUploadBytes = 10 << 20
 
-// GameService is the part of *game.Service the handlers use.
+// GameService is defined here, by its consumer, so handler tests can use a fake.
 type GameService interface {
 	Start(ctx context.Context, category string) (game.Game, error)
 	Get(id string) (game.Game, error)
@@ -87,12 +87,10 @@ func (s *Server) Routes() http.Handler {
 	return mux
 }
 
-// View models.
-
 type gameView struct {
 	GameID string
-	Turn   *game.Turn  // set while waiting for an answer
-	Review *reviewView // set once answered, until Next
+	Turn   *game.Turn
+	Review *reviewView
 }
 
 type reviewView struct {
@@ -102,9 +100,8 @@ type reviewView struct {
 	Reason        string
 }
 
-// layoutView wraps a page's own view model with what the shared layout needs.
 type layoutView struct {
-	ShowNav bool // the nav holds only the upload link
+	ShowNav bool
 	Content any
 }
 
@@ -147,8 +144,6 @@ var (
 	// Link text differs from the nav's "Upload questions" so the page doesn't repeat itself.
 	msgNoCards = messageView{"No questions to play yet.", "/upload", "Upload a question file to start"}
 )
-
-// Handlers.
 
 func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 	cats, err := s.cats.Categories(r.Context())
@@ -274,9 +269,6 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Helpers.
-
-// renderCurrent shows a game as it stands: the question, or the outcome of answering it.
 func (s *Server) renderCurrent(w http.ResponseWriter, r *http.Request, id string) {
 	g, err := s.games.Get(id)
 	switch {
@@ -294,8 +286,7 @@ func (s *Server) renderCurrent(w http.ResponseWriter, r *http.Request, id string
 	}
 }
 
-// render writes the partial alone for htmx requests (it swaps in place), otherwise
-// the full page. Output is buffered so a template error can't send half a page.
+// render buffers its output so a template error can't send half a page.
 func (s *Server) render(w http.ResponseWriter, r *http.Request, page, partial string, data any) {
 	name := "layout"
 	if partial != "" && r.Header.Get("HX-Request") == "true" {
@@ -313,15 +304,13 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page, partial st
 	_, _ = buf.WriteTo(w)
 }
 
-// fail logs an unexpected error with context and sends a generic 500; internal
-// details stay in the log, not the browser.
+// fail keeps internal error details in the log, not the browser.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, handler string, err error, attrs ...any) {
 	s.log.Error("request failed", append([]any{"handler", handler, "err", err}, attrs...)...)
 	s.httpError(w, r, http.StatusInternalServerError, "Something went wrong. Please try again.")
 }
 
-// httpError sends an error the user can see. htmx ignores 4xx/5xx bodies unless told
-// otherwise, and swapping one into the request's own target (e.g. #game) would
+// httpError exists because htmx ignores 4xx/5xx bodies unless told otherwise, and swapping one into the request's own target (e.g. #game) would
 // destroy that panel. So for htmx requests the response is redirected into the
 // layout's #error region; the layout configures htmx to swap error responses.
 func (s *Server) httpError(w http.ResponseWriter, r *http.Request, status int, msg string) {

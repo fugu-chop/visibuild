@@ -1,5 +1,5 @@
-// Command flashcards serves the flashcard app. main only builds dependencies and
-// injects them; all behaviour lives in internal/.
+// main only builds dependencies and injects them; all behaviour lives in internal/
+// so it can be tested with fakes.
 package main
 
 import (
@@ -25,7 +25,7 @@ func main() {
 	dbPath := flag.String("db", "flashcards.db", "SQLite database file")
 	flag.Parse()
 
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil)) // includes time= on every line
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if err := run(*addr, *dbPath, log); err != nil {
 		log.Error("flashcards exited", "err", err)
 		os.Exit(1)

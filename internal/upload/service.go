@@ -1,4 +1,3 @@
-// Package upload replaces the question set from an uploaded CSV file.
 package upload
 
 import (
@@ -33,7 +32,7 @@ func NewService(store Replacer, games GameEnder) *Service {
 func (s *Service) Upload(ctx context.Context, r io.Reader) error {
 	cards, err := csvimport.Parse(r)
 	if err != nil {
-		return err // *csvimport.ValidationError: user input, shown as-is
+		return err // unwrapped: a *csvimport.ValidationError is user input for the UI, not a fault
 	}
 	if err := s.store.ReplaceAll(ctx, cards); err != nil {
 		return fmt.Errorf("upload.Upload save %d cards: %w", len(cards), err)

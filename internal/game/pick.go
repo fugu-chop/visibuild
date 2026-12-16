@@ -2,15 +2,15 @@ package game
 
 import "visibuild/internal/card"
 
-// Random is the injected randomness source. *math/rand/v2.Rand satisfies it, so tests
-// pass a fixed seed and get the same sequence every run.
+// Random is injected so tests can pass a fixed seed and get the same sequence every
+// run. *math/rand/v2.Rand satisfies it.
 type Random interface {
 	IntN(n int) int
 	Shuffle(n int, swap func(i, j int))
 }
 
-// Pick chooses a card with probability proportional to its weight. The card with
-// lastID is excluded so a question never shows twice in a row, unless it is the only one.
+// Pick excludes lastID so a question never shows twice in a row, unless it is the
+// only card.
 func Pick(rnd Random, cards []card.Card, lastID int64) (card.Card, error) {
 	if len(cards) == 0 {
 		return card.Card{}, ErrNoCards
