@@ -221,3 +221,41 @@ The low-severity ones (6–10): the outcome screen drops the category, there's n
 > Update `docs/transcript.md` with my exact prompt and a summary of your response
 
 **Response:** Added sections 13 and 14.
+
+## 15. Invalid CSV fixtures
+
+> create a series of .csv files that will fail upload validation so I can test manually
+
+**Response:** Read `csvimport.Parse` and the upload handler, then wrote 21 files to `testdata/invalid_uploads/`. Left untracked.
+- **Files:** a valid control file, plus one file per failure: empty file, wrong, reordered or missing header, UTF-8 BOM, semicolon delimiter, header only, blank lines only, too few or too many fields, empty or whitespace-only fields, `correct` not a number or out of range, duplicate answers, duplicate question in a category, stray or unclosed quote, every row error at once, and an 11 MB file over the upload limit.
+- **Verified:** ran each file through `Parse` in a temporary test, deleted afterwards, and listed the exact error each one gives. The 11 MB file was not run, because the size limit is in the HTTP handler.
+- **Flagged:** the BOM file fails with a confusing header error, though Excel's "CSV UTF-8" export produces one. The 11 MB file shouldn't be committed.
+
+## 16. BOM fix
+
+> Fix the BOM case by stripping the marker.
+
+**Response:**
+- **Test first:** `TestParse_LeadingBOMIgnored`, seen failing.
+- **Fix:** `skipBOM` peeks at the first three bytes and discards a BOM before `csv.Reader` sees the input. Trimming the first header field instead would miss a BOM followed by a quoted header, which the reader rejects as a bare quote.
+- **Tests:** added a quoted-header case, and checked that both cases fail without the fix.
+- **Fixture:** renamed `05_utf8_bom_header.csv` to `00_valid_utf8_bom.csv`.
+- **Verified:** `go test ./...` passed and `golangci-lint` reported 0 issues.
+
+## 17. Commit
+
+> Add a commit that fixes the BOM issue. Leave out the `testdata/` folder.
+
+**Response:** Committed `parse.go` and `parse_test.go` only, as `bfe7049`.
+
+## 18. Push
+
+> push
+
+**Response:** Pushed `feat/assignment` to origin. The BOM fix was the only new commit.
+
+## 19. Transcript update
+
+> Update `transcript.md` again with the new exact prompts and your summarised responses
+
+**Response:** Added sections 15–19.
