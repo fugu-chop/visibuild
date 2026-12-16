@@ -93,7 +93,25 @@ func TestHome_ListsCategoriesAndAll(t *testing.T) {
 
 func TestHome_NothingUploaded(t *testing.T) {
 	rec := do(newServer(&fakeGames{}, fakeUploader{}, nil), httptest.NewRequest(http.MethodGet, "/", nil))
-	assertContains(t, rec, http.StatusOK, "No questions", `href="/upload"`)
+	assertContains(t, rec, http.StatusOK, "No questions", "Upload a question file to start")
+	assertSingleUploadLink(t, rec)
+}
+
+// The message already links to /upload, so the nav link is redundant and hidden.
+func assertSingleUploadLink(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	body := rec.Body.String()
+	if n := strings.Count(body, `href="/upload"`); n != 1 {
+		t.Errorf(`links to /upload = %d, want 1`, n)
+	}
+	if strings.Contains(body, "Upload questions") {
+		t.Error(`nav "Upload questions" shown alongside the message's upload link`)
+	}
+}
+
+func TestNav_ShowsUploadLinkOnOtherPages(t *testing.T) {
+	rec := do(newServer(&fakeGames{}, fakeUploader{}, fakeCats{"Maths"}), httptest.NewRequest(http.MethodGet, "/", nil))
+	assertContains(t, rec, http.StatusOK, `<a href="/upload">Upload questions</a>`)
 }
 
 func TestStart_RedirectsToGame(t *testing.T) {
@@ -107,7 +125,8 @@ func TestStart_RedirectsToGame(t *testing.T) {
 func TestStart_NoCards(t *testing.T) {
 	g := &fakeGames{err: game.ErrNoCards}
 	rec := do(newServer(g, fakeUploader{}, nil), form("/games", url.Values{"category": {"Geo"}}, false))
-	assertContains(t, rec, http.StatusOK, "No questions", `href="/upload"`)
+	assertContains(t, rec, http.StatusOK, "No questions", "Upload a question file to start")
+	assertSingleUploadLink(t, rec)
 }
 
 func TestShowGame_Question(t *testing.T) {

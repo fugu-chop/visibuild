@@ -100,6 +100,19 @@ type reviewView struct {
 	Reason        string
 }
 
+// layoutView wraps a page's own view model with what the shared layout needs.
+type layoutView struct {
+	ShowUploadNav bool
+	Content       any
+}
+
+// newLayoutView hides the nav's upload link when the page body already links to
+// /upload (the "nothing uploaded" message), so there's only one way to it on screen.
+func newLayoutView(content any) layoutView {
+	m, ok := content.(messageView)
+	return layoutView{ShowUploadNav: !ok || m.LinkURL != "/upload", Content: content}
+}
+
 type messageView struct {
 	Text     string
 	LinkURL  string
@@ -120,7 +133,8 @@ type uploadView struct {
 
 var (
 	msgEnded   = messageView{"This game has ended.", "/", "Start a new game"}
-	msgNoCards = messageView{"No questions to play. Upload a question file first.", "/upload", "Upload questions"}
+	// Link text differs from the nav's "Upload questions" so the page doesn't repeat itself.
+	msgNoCards = messageView{"No questions to play yet.", "/upload", "Upload a question file to start"}
 )
 
 // Handlers.
@@ -268,6 +282,9 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page, partial st
 	name := "layout"
 	if partial != "" && r.Header.Get("HX-Request") == "true" {
 		name = partial
+	}
+	if name == "layout" {
+		data = newLayoutView(data)
 	}
 	var buf bytes.Buffer
 	if err := s.pages[page].ExecuteTemplate(&buf, name, data); err != nil {
