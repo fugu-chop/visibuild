@@ -78,6 +78,12 @@ type Service struct {
 	// mu guards games, and rnd too: math/rand/v2's Rand is not safe for concurrent use.
 	mu    sync.Mutex
 	games map[string]*Game
+	// lastStopped keeps the most recent stopped game's score, so the score page can be
+	// a GET (refresh-safe) after Stop's POST. One user, so one score is enough.
+	lastStopped struct {
+		id    string
+		score Score
+	}
 }
 
 func NewService(store CardStore, rnd Random) *Service {
@@ -177,7 +183,20 @@ func (s *Service) Stop(id string) (Score, error) {
 		return Score{}, fmt.Errorf("game.Stop id=%s: %w", id, ErrGameEnded)
 	}
 	delete(s.games, id)
+	s.lastStopped.id, s.lastStopped.score = id, g.Score
 	return g.Score, nil
+}
+
+// Score returns the final score of the most recently stopped game. Any other ID,
+// including a game still running, gives ErrGameEnded.
+func (s *Service) Score(id string) (Score, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if id == "" || id != s.lastStopped.id {
+		return Score{}, fmt.Errorf("game.Score id=%s: no final score: %w", id, ErrGameEnded)
+	}
+	return s.lastStopped.score, nil
 }
 
 // EndAll ends every game. A new upload calls it, because the games' cards no longer exist.

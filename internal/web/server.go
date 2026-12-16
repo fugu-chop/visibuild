@@ -34,6 +34,7 @@ type GameService interface {
 	Answer(ctx context.Context, id string, seq int, answerID int64) (game.Result, error)
 	Next(ctx context.Context, id string) (game.Turn, error)
 	Stop(id string) (game.Score, error)
+	Score(id string) (game.Score, error)
 }
 
 type Uploader interface {
@@ -80,6 +81,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /games/{id}/answers", s.answer)
 	mux.HandleFunc("POST /games/{id}/next", s.next)
 	mux.HandleFunc("POST /games/{id}/stop", s.stop)
+	mux.HandleFunc("GET /games/{id}/score", s.score)
 	mux.HandleFunc("GET /upload", s.uploadForm)
 	mux.HandleFunc("POST /upload", s.upload)
 	return mux
@@ -220,14 +222,28 @@ func (s *Server) next(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// stop ends the game, then redirects (POST/redirect/GET) so refreshing the score
+// page doesn't resubmit the stop and lose the score.
 func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	score, err := s.games.Stop(id)
+	_, err := s.games.Stop(id)
+	// ErrGameEnded (double-click, old tab) still redirects: the score page shows the
+	// score if this was the last game stopped, or "game has ended" otherwise.
+	if err != nil && !errors.Is(err, game.ErrGameEnded) {
+		s.fail(w, r, "stop", err, "game_id", id)
+		return
+	}
+	http.Redirect(w, r, "/games/"+id+"/score", http.StatusSeeOther)
+}
+
+func (s *Server) score(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	score, err := s.games.Score(id)
 	switch {
 	case errors.Is(err, game.ErrGameEnded):
 		s.render(w, r, "message", "message_body", msgEnded)
 	case err != nil:
-		s.fail(w, r, "stop", err, "game_id", id)
+		s.fail(w, r, "score", err, "game_id", id)
 	default:
 		pct, ok := score.Percent()
 		s.render(w, r, "score", "", scoreView{HasPercent: ok, Percent: pct, Correct: score.Correct, Answered: score.Answered})

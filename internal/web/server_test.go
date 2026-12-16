@@ -34,6 +34,7 @@ func (f *fakeGames) Start(context.Context, string) (game.Game, error) { return f
 func (f *fakeGames) Get(string) (game.Game, error)                    { return f.game, f.err }
 func (f *fakeGames) Next(context.Context, string) (game.Turn, error)  { return f.turn, f.err }
 func (f *fakeGames) Stop(string) (game.Score, error)                  { return f.score, f.err }
+func (f *fakeGames) Score(string) (game.Score, error)                 { return f.score, f.err }
 func (f *fakeGames) Answer(_ context.Context, _ string, seq int, ans int64) (game.Result, error) {
 	f.gotSeq, f.gotAnsr = seq, ans
 	return f.result, f.err
@@ -165,7 +166,7 @@ func TestNav_ShownWhenNoGameInProgress(t *testing.T) {
 		g    *fakeGames
 		req  *http.Request
 	}{
-		{"score page", &fakeGames{score: game.Score{Correct: 1, Answered: 1}}, form("/games/abc/stop", nil, false)},
+		{"score page", &fakeGames{score: game.Score{Correct: 1, Answered: 1}}, httptest.NewRequest(http.MethodGet, "/games/abc/score", nil)},
 		{"ended game", &fakeGames{err: game.ErrGameEnded}, httptest.NewRequest(http.MethodGet, "/games/old", nil)},
 	}
 	for _, tt := range tests {
@@ -363,7 +364,26 @@ func TestLayout_HasErrorRegionAndHtmxConfig(t *testing.T) {
 		"htmx:sendError")
 }
 
-func TestStop(t *testing.T) {
+// Stop redirects (POST/redirect/GET) so refreshing the score page doesn't re-POST.
+func TestStop_RedirectsToScorePage(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+	}{
+		{"running game", nil},
+		// Double-click or an old tab: let the score page decide what to show.
+		{"already stopped", game.ErrGameEnded},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := do(newServer(&fakeGames{err: tt.err}, fakeUploader{}, nil), form("/games/abc/stop", nil, false))
+			if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/games/abc/score" {
+				t.Errorf("got %d Location=%q, want 303 /games/abc/score", rec.Code, rec.Header().Get("Location"))
+			}
+		})
+	}
+}
+
+func TestScorePage(t *testing.T) {
 	tests := []struct {
 		name  string
 		score game.Score
@@ -374,10 +394,17 @@ func TestStop(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rec := do(newServer(&fakeGames{score: tt.score}, fakeUploader{}, nil), form("/games/abc/stop", nil, false))
-			assertContains(t, rec, http.StatusOK, tt.want)
+			rec := do(newServer(&fakeGames{score: tt.score}, fakeUploader{}, nil),
+				httptest.NewRequest(http.MethodGet, "/games/abc/score", nil))
+			assertContains(t, rec, http.StatusOK, "Game over", tt.want)
 		})
 	}
+}
+
+func TestScorePage_NoScore(t *testing.T) {
+	rec := do(newServer(&fakeGames{err: game.ErrGameEnded}, fakeUploader{}, nil),
+		httptest.NewRequest(http.MethodGet, "/games/abc/score", nil))
+	assertContains(t, rec, http.StatusOK, "This game has ended.", `href="/"`)
 }
 
 func uploadReq(t *testing.T, body string) *http.Request {

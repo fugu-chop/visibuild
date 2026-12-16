@@ -120,15 +120,20 @@ The order matters. Games end only after the new data is saved, so a rejected or 
 A game ends when the user stops it, or when a successful upload calls `EndAll`.
 
 ```
-browser ──POST /games/{id}/stop (plain form: full page)──► web
+browser ──POST /games/{id}/stop (plain form)──► web
   web ──► game.Service.Stop(id)
-            ├─ id not in map → ErrGameEnded → "This game has ended" + link to /
-            └─ delete games[id]; return Score{Correct, Answered}
+            └─ delete games[id]; keep its Score as the last stopped score
+  web ──► 303 redirect to /games/{id}/score   (also when already stopped, e.g. old tab)
+
+browser ──GET /games/{id}/score──► web       refresh-safe: a GET, not a re-POST
+  web ──► game.Service.Score(id)
+            ├─ not the last stopped game → ErrGameEnded → "This game has ended" + link to /
+            └─ Score{Correct, Answered}
   web: Score.Percent()
             ├─ ok=false (Answered == 0) → "No questions answered"
             └─ ok=true                  → "67% (2 of 3)"
 
-later, any request for that id (GET page, answer, Next, Stop):
+later, any other request for that id (GET page, answer, Next):
   game.Service → id not in map → ErrGameEnded
   web ──► "This game has ended" + link to start a new game
 ```

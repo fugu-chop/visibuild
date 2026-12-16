@@ -245,6 +245,48 @@ func TestStop_NothingAnswered(t *testing.T) {
 	}
 }
 
+// The score page is fetched with GET after Stop, so the score must outlive the game.
+func TestScore_AvailableAfterStop(t *testing.T) {
+	svc, _ := newService(mkCard(1, ""), mkCard(2, ""))
+	g, _ := svc.Start(ctx, "")
+	_, _ = svc.Answer(ctx, g.ID, g.Current.Seq, correctID(g.Current.Card))
+	stopped, _ := svc.Stop(g.ID)
+
+	for range 2 { // e.g. a page refresh: reading it again gives the same score
+		got, err := svc.Score(g.ID)
+		if err != nil || got != stopped {
+			t.Fatalf("Score = (%+v, %v), want (%+v, nil)", got, err, stopped)
+		}
+	}
+}
+
+func TestScore_UnknownOrRunningGame(t *testing.T) {
+	svc, _ := newService(mkCard(1, ""))
+	g, _ := svc.Start(ctx, "")
+	if _, err := svc.Score(g.ID); !errors.Is(err, game.ErrGameEnded) {
+		t.Errorf("running game err = %v, want ErrGameEnded", err)
+	}
+	if _, err := svc.Score("nope"); !errors.Is(err, game.ErrGameEnded) {
+		t.Errorf("unknown game err = %v, want ErrGameEnded", err)
+	}
+}
+
+// Only the latest stopped game's score is kept: one user, so memory stays bounded.
+func TestScore_OnlyLatestKept(t *testing.T) {
+	svc, _ := newService(mkCard(1, ""))
+	a, _ := svc.Start(ctx, "")
+	_, _ = svc.Stop(a.ID)
+	b, _ := svc.Start(ctx, "")
+	_, _ = svc.Stop(b.ID)
+
+	if _, err := svc.Score(a.ID); !errors.Is(err, game.ErrGameEnded) {
+		t.Errorf("older score err = %v, want ErrGameEnded", err)
+	}
+	if _, err := svc.Score(b.ID); err != nil {
+		t.Errorf("latest score err = %v", err)
+	}
+}
+
 func TestEndAll(t *testing.T) {
 	svc, _ := newService(mkCard(1, ""), mkCard(2, ""))
 	g, _ := svc.Start(ctx, "")
