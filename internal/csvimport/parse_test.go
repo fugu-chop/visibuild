@@ -77,6 +77,26 @@ func TestParse_SameQuestionDifferentCategoryAllowed(t *testing.T) {
 	}
 }
 
+// Excel's "CSV UTF-8" export starts the file with a byte order mark.
+func TestParse_LeadingBOMIgnored(t *testing.T) {
+	tests := map[string]string{
+		"plain header":  header,
+		"quoted header": `"question",category,answer_1,answer_2,answer_3,answer_4,correct,reason` + "\n",
+	}
+	for name, h := range tests {
+		t.Run(name, func(t *testing.T) {
+			in := "\uFEFF" + h + "Q,C,1,2,3,4,1,R\n"
+			got, err := csvimport.Parse(strings.NewReader(in))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(got) != 1 || got[0].Question != "Q" {
+				t.Errorf("got %+v, want one card with question %q", got, "Q")
+			}
+		})
+	}
+}
+
 // Every failing row is reported, not just the first.
 func TestParse_CollectsAllErrors(t *testing.T) {
 	in := header +

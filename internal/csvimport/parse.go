@@ -3,6 +3,8 @@
 package csvimport
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -34,8 +36,11 @@ func (e *ValidationError) Error() string {
 	return fmt.Sprintf("csv has %d invalid row(s)", len(e.Errors))
 }
 
+// utf8BOM is what Excel's "CSV UTF-8" export puts at the start of the file.
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
 func Parse(r io.Reader) ([]card.NewCard, error) {
-	cr := csv.NewReader(r)
+	cr := csv.NewReader(skipBOM(r))
 	// Let wrong field counts through so they become row errors instead of aborting the read.
 	cr.FieldsPerRecord = -1
 
@@ -122,6 +127,16 @@ func parseRow(rec []string) (card.NewCard, string) {
 		CorrectIndex: correct - 1,
 		Reason:       rec[7],
 	}, ""
+}
+
+// skipBOM works on the raw bytes, before the CSV reader: a BOM followed by a quoted
+// header ("question",...) would otherwise fail as a bare quote, not as a bad header.
+func skipBOM(r io.Reader) io.Reader {
+	br := bufio.NewReader(r)
+	if b, _ := br.Peek(len(utf8BOM)); bytes.Equal(b, utf8BOM) {
+		_, _ = br.Discard(len(utf8BOM))
+	}
+	return br
 }
 
 func trimAll(fields []string) []string {
